@@ -1,0 +1,60 @@
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { startServer } from '../src/app.ts';
+
+export async function startTestServer() {
+  const app = await startServer({ web: 'none', port: 0, host: '127.0.0.1', db: { inMemory: true } });
+  return { ...app, base: `http://127.0.0.1:${app.port}` };
+}
+
+/** A browser-like API client that keeps the session cookie. */
+export class ApiClient {
+  base: string;
+  cookie = '';
+
+  constructor(base: string) {
+    this.base = base;
+  }
+
+  async request<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; data: T }> {
+    const isBinary = body instanceof Uint8Array;
+    const response = await fetch(`${this.base}${path}`, {
+      method,
+      headers: {
+        'x-requested-with': 'galley',
+        ...(body !== undefined ? { 'content-type': isBinary ? 'application/octet-stream' : 'application/json' } : {}),
+        ...(this.cookie ? { cookie: this.cookie } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : isBinary ? body : JSON.stringify(body),
+    });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) this.cookie = setCookie.split(';')[0];
+    const type = response.headers.get('content-type') ?? '';
+    const data = type.includes('json') ? await response.json() : Buffer.from(await response.arrayBuffer());
+    return { status: response.status, data: data as T };
+  }
+
+  get = <T = any>(path: string) => this.request<T>('GET', path);
+  post = <T = any>(path: string, body?: unknown) => this.request<T>('POST', path, body ?? {});
+  patch = <T = any>(path: string, body: unknown) => this.request<T>('PATCH', path, body);
+  delete = <T = any>(path: string) => this.request<T>('DELETE', path);
+
+  async signup(email: string, name = email.split('@')[0], extra: Record<string, unknown> = {}) {
+    const result = await this.post('/api/auth/signup', { email, name, password: 'correct horse battery', ...extra });
+    if (result.status !== 201) throw new Error(`signup failed: ${JSON.stringify(result.data)}`);
+    return result.data.user as { id: string; email: string; name: string };
+  }
+}
+
+export async function connectMcp(base: string, token: string) {
+  const client = new McpClient({ name: 'galley-tests', version: '1.0.0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  return {
+    client,
+    async call(name: string, args: Record<string, unknown> = {}) {
+      const result = (await client.callTool({ name, arguments: args })) as { content: { type: string; text: string }[]; isError?: boolean };
+      return { text: result.content.map((part) => part.text).join('\n'), isError: Boolean(result.isError) };
+    },
+  };
+}

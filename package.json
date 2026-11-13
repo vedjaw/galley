@@ -1,0 +1,21 @@
+{
+  "name": "galley",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Collaborative LaTeX editor with a review-gated MCP endpoint for Claude Code",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "NODE_ENV=development node --watch-path=server/src server/src/index.ts",
+    "build": "npm run build -w web",
+    "start": "NODE_ENV=production node server/src/index.ts",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "test": "npm test -w server"
+  }
+}

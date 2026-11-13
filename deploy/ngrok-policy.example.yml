@@ -1,0 +1,17 @@
+# ngrok Traffic Policy for sharing Galley with a few people: visitors sign in with Google first, and
+# only the listed addresses get through to Galley's own login. Everything sits behind the gate,
+# including /mcp, so Claude Code reaches Galley only through http://localhost:3000.
+#
+# Keep the real file outside the repository, since it lists people's email addresses:
+#   mkdir -p ~/.config/galley && cp deploy/ngrok-policy.example.yml ~/.config/galley/ngrok-policy.yml
+on_http_request:
+  - actions:
+      - type: oauth
+        config:
+          provider: google
+  - expressions:
+      - "!(actions.ngrok.oauth.identity.email in ['alice@example.com', 'bob@example.com'])"
+    actions:
+      - type: deny
+        config:
+          status_code: 403

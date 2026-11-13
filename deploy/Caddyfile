@@ -1,0 +1,6 @@
+# Caddy obtains and renews the TLS certificate for this domain automatically.
+# WebSockets (live editing) and server-sent events pass through reverse_proxy as-is.
+{$GALLEY_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy galley:3000
+}

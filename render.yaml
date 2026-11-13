@@ -1,0 +1,21 @@
+# Render Blueprint for the free web service. Free instances have no persistent disk, so a free external
+# Postgres (e.g. Neon) is required: paste its connection string as DATABASE_URL when Render asks.
+# Free instances sleep after 15 idle minutes and have 0.1 CPU, so compiles are slow: fine for a demo.
+services:
+  - type: web
+    name: galley
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: PUBLIC_URL
+        sync: false
+      - key: REGISTRATION
+        value: invite
+      - key: COMPILE_CONCURRENCY
+        value: "1"
+      - key: COMPILE_TIMEOUT_MS
+        value: "180000"

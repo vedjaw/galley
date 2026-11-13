@@ -1,0 +1,40 @@
+# Self-hosting on a single VM (e.g. Oracle Cloud Always Free or a GCE e2-micro), with automatic HTTPS.
+#   1. Point a DNS name at the VM (any domain, or a free DuckDNS subdomain) and open ports 80 and 443.
+#   2. echo "GALLEY_DOMAIN=latex.example.com" > .env
+#   3. docker compose up -d --build
+services:
+  galley:
+    build: .
+    image: galley:latest
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${GALLEY_DOMAIN:?Set GALLEY_DOMAIN in .env}
+      # Only the first account and people with invite links can sign up.
+      REGISTRATION: invite
+      COMPILE_CONCURRENCY: "2"
+      # Leave unset to use the embedded database stored in the galley-data volume.
+      # DATABASE_URL: postgres://user:password@host:5432/galley
+    volumes:
+      - galley-data:/data
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - galley
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GALLEY_DOMAIN: ${GALLEY_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  galley-data:
+  caddy-data:
+  caddy-config:
