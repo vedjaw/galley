@@ -1,9 +1,9 @@
-import { FileArchive, FileText, Plus, Sparkles, Users } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { FileArchive, FileText, Mail, Plus, Sparkles, Users } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, errorMessage, timeAgo } from '../api.ts';
-import type { Project, ProjectListItem } from '../api.ts';
+import type { PendingInvitation, Project, ProjectListItem } from '../api.ts';
 import { AppHeader, Modal } from '../components/ui.tsx';
 
 interface Template {
@@ -18,6 +18,35 @@ export function Dashboard() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const [invitations, setInvitations] = useState<PendingInvitation[]>([]);
+  const navigate = useNavigate();
+
+  // Invitations show here too, so people can answer one even if its link was lost or never arrived.
+  const loadInvitations = useCallback(
+    () =>
+      api
+        .get<{ invites: PendingInvitation[] }>('/invites')
+        .then((data) => setInvitations(data.invites))
+        .catch(() => {}),
+    [],
+  );
+  useEffect(() => {
+    void loadInvitations();
+  }, [loadInvitations]);
+
+  async function answer(invitation: PendingInvitation, accept: boolean) {
+    try {
+      if (accept) {
+        const { projectId } = await api.post<{ projectId: string }>(`/invites/${invitation.token}/accept`);
+        navigate(`/project/${projectId}`);
+      } else {
+        await api.post(`/invites/${invitation.token}/decline`);
+        await loadInvitations();
+      }
+    } catch (err) {
+      setError(errorMessage(err));
+    }
+  }
 
   useEffect(() => {
     api
@@ -41,6 +70,28 @@ export function Dashboard() {
           </button>
         </div>
         {error && <p className="error-text">{error}</p>}
+        {invitations.length > 0 && (
+          <section className="card pending-invitations" aria-label="Pending invitations">
+            <div className="section-title">Pending invitations</div>
+            {invitations.map((invitation) => (
+              <div className="pending-invitation" key={invitation.token}>
+                <Mail size={16} className="muted" />
+                <div className="pending-invitation-text">
+                  <div className="pending-invitation-name">{invitation.project_name}</div>
+                  <div className="muted small">
+                    {invitation.invited_by} invited you to {invitation.role === 'editor' ? 'edit' : 'view'} · {timeAgo(invitation.created_at)}
+                  </div>
+                </div>
+                <button className="btn btn-small" onClick={() => void answer(invitation, false)}>
+                  Decline
+                </button>
+                <button className="btn btn-primary btn-small" onClick={() => void answer(invitation, true)}>
+                  Accept
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
         {projects && projects.length === 0 && (
           <div className="card empty-state">
             <FileText size={32} />

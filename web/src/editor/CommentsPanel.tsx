@@ -186,7 +186,7 @@ function ThreadCard(
       {thread.detached && <span className="muted small">The text this comment was on has been deleted.</span>}
       {thread.comments.map((comment, index) => (
         <div className="comment" key={comment.id}>
-          <Avatar id={comment.author_id} name={comment.author_name} size={22} />
+          <Avatar id={comment.author_id} name={comment.author_name} photo={comment.author_photo} size={22} />
           <div className="comment-meta">
             <strong>{authorOf(comment)}</strong> <span className="faint">{timeAgo(comment.created_at)}</span>
           </div>

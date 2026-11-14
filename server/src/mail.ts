@@ -82,10 +82,10 @@ export function shareMail(options: {
   if (hasAccount) {
     return compose(
       to,
-      `${inviter.name} shared “${projectName}” with you on Galley`,
-      [`${who} gave you access to ${verb} “${projectName}” on Galley.`],
-      { url: link, label: `Open “${projectName}”` },
-      [`If Galley asks you to sign in, use ${to}.`],
+      `${inviter.name} invited you to “${projectName}” on Galley`,
+      [`${who} invited you to ${verb} “${projectName}” on Galley.`, 'Open this link to accept or decline the invitation:'],
+      { url: link, label: 'View the invitation' },
+      [`It also waits under Pending invitations on your Galley home page when you sign in as ${to}.`],
       inviter.email,
     );
   }

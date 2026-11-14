@@ -1,10 +1,10 @@
-import { Check, Copy, LogOut, Settings, X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { errorMessage } from '../api.ts';
-import { useSession } from '../session.tsx';
+import { ProfileMenu } from './ProfileMenu.tsx';
 
 export function Modal(props: { title: ReactNode; icon?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const { onClose } = props;
@@ -104,7 +104,20 @@ export function userColor(id: string): string {
   return `hsl(${hash % 360} 62% 46%)`;
 }
 
-export function Avatar({ id, name, size = 24 }: { id: string; name: string; size?: number }) {
+export function Avatar({ id, name, size = 24, photo }: { id: string; name: string; size?: number; photo?: string | null }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (photo && broken !== photo) {
+    return (
+      <img
+        className="avatar"
+        src={`/api/users/${encodeURIComponent(id)}/photo?v=${encodeURIComponent(photo)}`}
+        alt={name}
+        title={name}
+        style={{ width: size, height: size }}
+        onError={() => setBroken(photo)}
+      />
+    );
+  }
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -156,31 +169,11 @@ export function Brand() {
 }
 
 export function AppHeader() {
-  const { user, logout } = useSession();
-  const navigate = useNavigate();
   return (
     <header className="app-header">
       <Brand />
       <div className="spacer" />
-      {user && (
-        <>
-          <Link to="/settings" className="btn btn-ghost">
-            <Settings size={15} /> Settings
-          </Link>
-          <Avatar id={user.id} name={user.name} size={28} />
-          <button
-            className="icon-btn"
-            title="Sign out"
-            aria-label="Sign out"
-            onClick={async () => {
-              await logout();
-              navigate('/login');
-            }}
-          >
-            <LogOut size={15} />
-          </button>
-        </>
-      )}
+      <ProfileMenu />
     </header>
   );
 }

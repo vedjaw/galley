@@ -2,7 +2,7 @@ import { HocuspocusProvider, HocuspocusProviderWebsocket } from '@hocuspocus/pro
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import * as Y from 'yjs';
-import { ApiClient, connectMcp, startTestServer } from './helpers.ts';
+import { ApiClient, connectMcp, share, startTestServer } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let owner: ApiClient;
@@ -57,7 +57,7 @@ beforeAll(async () => {
   viewerId = (await viewer.signup('viewer@example.com', 'Vic')).id;
   projectId = (await owner.post('/api/projects', { name: 'Live', template: 'blank' })).data.project.id;
   fileId = (await owner.get(`/api/projects/${projectId}`)).data.files[0].id;
-  await owner.post(`/api/projects/${projectId}/members`, { email: 'viewer@example.com', role: 'viewer' });
+  await share(owner, viewer, projectId, 'viewer@example.com', 'viewer');
 });
 
 afterAll(async () => {

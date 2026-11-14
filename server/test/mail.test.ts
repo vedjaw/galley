@@ -37,12 +37,16 @@ describe('sharing by email', () => {
     expect((await newcomer.get(`/api/projects/${projectId}`)).data.role).toBe('viewer');
   });
 
-  it('emails a project link to someone who already has an account', async () => {
-    await new ApiClient(server.base).signup('bob@example.com', 'Bob');
+  it('emails an invitation to someone who already has an account', async () => {
+    const bob = new ApiClient(server.base);
+    await bob.signup('bob@example.com', 'Bob');
     const result = await owner.post(`/api/projects/${projectId}/members`, { email: 'bob@example.com', role: 'editor', send: true });
-    expect(result.data.member.role).toBe('editor');
-    expect(result.data.link.endsWith(`/project/${projectId}`)).toBe(true);
-    expect(lastMailTo('bob@example.com')!.text).toContain(result.data.link);
+    expect(result.data.invite.has_account).toBe(true);
+    expect(result.data.link.endsWith(`/invite/${result.data.invite.token}`)).toBe(true);
+    const mail = lastMailTo('bob@example.com')!;
+    expect(mail.subject).toBe('Olivia invited you to “Paper” on Galley');
+    expect(mail.text).toContain(result.data.link);
+    expect((await bob.post(`/api/invites/${result.data.invite.token}/accept`)).status).toBe(200);
   });
 
   it('only copies the link unless asked to send it, and emails a pending invite on request', async () => {

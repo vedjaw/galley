@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ApiClient, connectMcp, startTestServer } from './helpers.ts';
+import { ApiClient, connectMcp, share, startTestServer } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let owner: ApiClient;
@@ -153,7 +153,7 @@ describe('MCP endpoint', () => {
   it('blocks writes from viewers', async () => {
     const viewer = new ApiClient(server.base);
     await viewer.signup('viewer@example.com', 'Vic');
-    await owner.post(`/api/projects/${projectId}/members`, { email: 'viewer@example.com', role: 'viewer' });
+    await share(owner, viewer, projectId, 'viewer@example.com', 'viewer');
     const token = (await viewer.post('/api/tokens', { name: 'Claude' })).data.token;
     const viewerMcp = await connectMcp(server.base, token);
     expect((await viewerMcp.call('read_file', { project: projectId, path: 'references.bib' })).isError).toBe(false);

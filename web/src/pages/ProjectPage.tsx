@@ -475,7 +475,7 @@ export function ProjectPage() {
         <div className="spacer" />
         <div className="presence" title={peers.map((peer) => peer.name).join(', ')}>
           {peers.map((peer) => (
-            <Avatar key={peer.id} id={peer.id} name={peer.name} />
+            <Avatar key={peer.id} id={peer.id} name={peer.name} photo={peer.photo} />
           ))}
         </div>
         <button className={`btn ${pending.length ? 'btn-ai' : 'btn-ghost'}`} onClick={() => setDrawer((value) => (value === 'suggestions' ? null : 'suggestions'))}>

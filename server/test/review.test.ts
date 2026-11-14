@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../src/db.ts';
-import { ApiClient, connectMcp, startTestServer } from './helpers.ts';
+import { ApiClient, connectMcp, share, startTestServer } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let owner: ApiClient;
@@ -133,7 +133,7 @@ describe('revoking and reopening suggestions', () => {
   it('only lets editors revoke or reopen', async () => {
     const viewer = new ApiClient(server.base);
     await viewer.signup('viewer@example.com', 'Vic');
-    await owner.post(`/api/projects/${projectId}/members`, { email: 'viewer@example.com', role: 'viewer' });
+    await share(owner, viewer, projectId, 'viewer@example.com', 'viewer');
     expect((await viewer.post(`/api/projects/${projectId}/proposals/${introId}/revoke`)).status).toBe(403);
     expect((await viewer.post(`/api/projects/${projectId}/proposals/${introId}/reopen`)).status).toBe(403);
   });

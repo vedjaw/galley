@@ -13,7 +13,7 @@ interface InviteInfo {
 
 export function InvitePage() {
   const { token = '' } = useParams();
-  const { user, loading } = useSession();
+  const { user, loading, logout } = useSession();
   const navigate = useNavigate();
   const [invite, setInvite] = useState<InviteInfo | null>(null);
   const [error, setError] = useState('');
@@ -37,6 +37,17 @@ export function InvitePage() {
     }
   }
 
+  async function decline() {
+    setBusy(true);
+    try {
+      await api.post(`/invites/${token}/decline`);
+      navigate('/', { replace: true });
+    } catch (err) {
+      setError(errorMessage(err));
+      setBusy(false);
+    }
+  }
+
   const query = new URLSearchParams({ invite: token }).toString();
 
   return (
@@ -51,15 +62,35 @@ export function InvitePage() {
             <p className="muted">
               {invite.invitedBy} invited you as {invite.role === 'editor' ? 'an editor' : 'a viewer'}.
             </p>
-            {user ? (
+            {user && user.email === invite.email && (
               <>
                 <p className="small muted">You are signed in as {user.email}.</p>
-                <button className="btn btn-primary btn-block" disabled={busy} onClick={accept}>
-                  Join project
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <button className="btn btn-primary btn-block" disabled={busy} onClick={accept}>
+                    Join project
+                  </button>
+                  <button className="btn btn-block" disabled={busy} onClick={decline}>
+                    Decline
+                  </button>
+                </div>
+              </>
+            )}
+            {user && user.email !== invite.email && (
+              <>
+                <div className="notice notice-warning small">
+                  This invite is for {invite.email}, but you are signed in as {user.email}. Sign in as {invite.email} to answer it, or ask{' '}
+                  {invite.invitedBy} to invite {user.email} instead.
+                </div>
+                <button className="btn btn-block" style={{ marginTop: 12 }} onClick={() => void logout()}>
+                  Sign out
                 </button>
               </>
-            ) : (
+            )}
+            {!user && (
               <div style={{ display: 'grid', gap: 8 }}>
+                <p className="small muted" style={{ margin: 0 }}>
+                  Use {invite.email} to create your account or sign in.
+                </p>
                 <Link className="btn btn-primary btn-block" to={`/signup?${query}`}>
                   Create an account
                 </Link>

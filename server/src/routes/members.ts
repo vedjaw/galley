@@ -1,12 +1,12 @@
 import express from 'express';
 import type { Role } from '../access.ts';
 import { requireProject } from '../access.ts';
-import { rateLimit, requireUser } from '../auth.ts';
+import { photoVersion, rateLimit, requireUser } from '../auth.ts';
 import { applyAccessChange } from '../collab.ts';
 import { db } from '../db.ts';
 import { publish } from '../events.ts';
 import type { Invite } from '../invites.ts';
-import { acceptInvite, findInvite } from '../invites.ts';
+import { acceptInvite, declineInvite, findInvite, requireInvitee } from '../invites.ts';
 import { mailEnabled, shareMail, trySendMail } from '../mail.ts';
 import { HttpError, newId, normalizeEmail, publicOrigin, randomToken } from '../util.ts';
 
@@ -26,21 +26,30 @@ function notifyMember(projectId: string, userId: string, role: Role | null) {
 membersRouter.get('/projects/:projectId/members', async (req, res) => {
   const user = requireUser(req);
   const { project, role } = await requireProject(req.params.projectId, user, 'viewer');
-  const owner = await db.one('SELECT id, name, email FROM users WHERE id = $1', [project.owner_id]);
-  const members = await db.query(
-    `SELECT u.id, u.name, u.email, m.role, m.created_at FROM project_members m JOIN users u ON u.id = m.user_id
+  const withPhoto = <T extends { avatar_updated_at: Date | null }>({ avatar_updated_at, ...person }: T) => ({ ...person, photo: photoVersion(avatar_updated_at) });
+  const owner = await db.one<{ id: string; name: string; email: string; avatar_updated_at: Date | null }>(
+    'SELECT id, name, email, avatar_updated_at FROM users WHERE id = $1',
+    [project.owner_id],
+  );
+  const members = await db.query<{ id: string; name: string; email: string; role: string; created_at: Date; avatar_updated_at: Date | null }>(
+    `SELECT u.id, u.name, u.email, u.avatar_updated_at, m.role, m.created_at FROM project_members m JOIN users u ON u.id = m.user_id
      WHERE m.project_id = $1 ORDER BY m.created_at`,
     [project.id],
   );
   const invites = role === 'owner'
-    ? await db.query<Invite>('SELECT id, email, role, token, created_at FROM invites WHERE project_id = $1 ORDER BY created_at', [project.id])
+    ? await db.query(
+        `SELECT i.id, i.email, i.role, i.token, i.created_at, (u.id IS NOT NULL) AS has_account
+         FROM invites i LEFT JOIN users u ON u.email = i.email WHERE i.project_id = $1 ORDER BY i.created_at`,
+        [project.id],
+      )
     : [];
-  res.json({ owner, members, invites });
+  res.json({ owner: owner && withPhoto(owner), members: members.map(withPhoto), invites });
 });
 
 /**
- * Adds an existing account right away; otherwise creates an invite that lets the person sign up (or sign in) and join.
- * Either way the reply carries a link for the owner to pass on, and with `send: true` Galley emails it as well.
+ * Invites someone by email. They answer it (accept or decline) from the link, which the owner copies or Galley
+ * emails with `send: true`, or from their home page once signed in with that email. Someone who already has access
+ * just gets the new role.
  */
 membersRouter.post('/projects/:projectId/members', async (req, res) => {
   const user = requireUser(req);
@@ -49,22 +58,17 @@ membersRouter.post('/projects/:projectId/members', async (req, res) => {
   const role = memberRole(req.body?.role);
   const send = req.body?.send === true;
   if (send && !mailEnabled()) throw new HttpError(400, 'Email is not set up on this server. Copy the link instead.');
-  if (send) rateLimit(`mail:${user.id}`, 40, 60 * 60 * 1000);
-  const existing = await db.one<{ id: string; name: string; email: string }>('SELECT id, name, email FROM users WHERE email = $1', [email]);
-  if (existing) {
-    if (existing.id === project.owner_id) throw new HttpError(400, 'That person already owns this project');
-    await db.query(
-      `INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, $3)
-       ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
-      [project.id, existing.id, role],
-    );
-    await db.query('DELETE FROM invites WHERE project_id = $1 AND email = $2', [project.id, email]);
-    notifyMember(project.id, existing.id, role);
-    const link = `${publicOrigin(req)}/project/${project.id}`;
-    const emailError = send ? await trySendMail(shareMail({ to: email, inviter: user, projectName: project.name, role, link, hasAccount: true })) : null;
-    res.status(201).json({ member: { ...existing, role }, link, emailed: send && !emailError, emailError });
-    return;
+  const account = await db.one<{ id: string; name: string; email: string }>('SELECT id, name, email FROM users WHERE email = $1', [email]);
+  if (account?.id === project.owner_id) throw new HttpError(400, 'That person already owns this project');
+  if (account) {
+    const updated = await db.query('UPDATE project_members SET role = $3 WHERE project_id = $1 AND user_id = $2 RETURNING user_id', [project.id, account.id, role]);
+    if (updated.length) {
+      notifyMember(project.id, account.id, role);
+      res.json({ member: { ...account, role }, link: `${publicOrigin(req)}/project/${project.id}`, emailed: false, emailError: null });
+      return;
+    }
   }
+  if (send) rateLimit(`mail:${user.id}`, 40, 60 * 60 * 1000);
   const invite = await db.one<Invite>(
     `INSERT INTO invites (id, project_id, email, role, token, invited_by) VALUES ($1, $2, $3, $4, $5, $6)
      ON CONFLICT (project_id, email) DO UPDATE SET role = EXCLUDED.role
@@ -73,8 +77,8 @@ membersRouter.post('/projects/:projectId/members', async (req, res) => {
   );
   publish(project.id, 'members');
   const link = `${publicOrigin(req)}/invite/${invite!.token}`;
-  const emailError = send ? await trySendMail(shareMail({ to: email, inviter: user, projectName: project.name, role, link, hasAccount: false })) : null;
-  res.status(201).json({ invite, link, emailed: send && !emailError, emailError });
+  const emailError = send ? await trySendMail(shareMail({ to: email, inviter: user, projectName: project.name, role, link, hasAccount: Boolean(account) })) : null;
+  res.status(201).json({ invite: { ...invite, has_account: Boolean(account) }, link, emailed: send && !emailError, emailError });
 });
 
 /** Emails a pending invite (again). */
@@ -151,6 +155,28 @@ membersRouter.post('/invites/:token/accept', async (req, res) => {
   const user = requireUser(req);
   const invite = await findInvite(req.params.token);
   if (!invite) throw new HttpError(404, 'This invite link is no longer valid');
+  requireInvitee(invite, user);
   await acceptInvite(invite, user);
   res.json({ projectId: invite.project_id });
+});
+
+membersRouter.post('/invites/:token/decline', async (req, res) => {
+  const user = requireUser(req);
+  const invite = await findInvite(req.params.token);
+  if (!invite) throw new HttpError(404, 'This invite link is no longer valid');
+  requireInvitee(invite, user);
+  await declineInvite(invite);
+  res.json({ ok: true });
+});
+
+/** Invitations waiting for the signed-in account, so a lost or broken link is never the only way in. */
+membersRouter.get('/invites', async (req, res) => {
+  const user = requireUser(req);
+  const invites = await db.query(
+    `SELECT i.token, i.role, i.created_at, p.id AS project_id, p.name AS project_name, u.name AS invited_by
+     FROM invites i JOIN projects p ON p.id = i.project_id JOIN users u ON u.id = i.invited_by
+     WHERE i.email = $1 ORDER BY i.created_at DESC`,
+    [user.email],
+  );
+  res.json({ invites });
 });

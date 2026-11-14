@@ -8,7 +8,11 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** Changes whenever the profile photo does; null without a photo. */
+  photo?: string | null;
 }
+
+export const photoVersion = (updatedAt: Date | string | null | undefined) => (updatedAt ? String(new Date(updatedAt).getTime()) : null);
 
 export interface TokenAuth {
   user: User;
@@ -83,11 +87,12 @@ export async function destroySession(req: Request, res: Response): Promise<void>
 export async function userFromCookieHeader(header: string | null | undefined): Promise<User | null> {
   const token = parseCookies(header)[SESSION_COOKIE];
   if (!token) return null;
-  return db.one<User>(
-    `SELECT u.id, u.email, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+  const row = await db.one<User & { avatar_updated_at: Date | null }>(
+    `SELECT u.id, u.email, u.name, u.avatar_updated_at FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = $1 AND s.expires_at > now()`,
     [sha256(token)],
   );
+  return row && { id: row.id, email: row.email, name: row.name, photo: photoVersion(row.avatar_updated_at) };
 }
 
 export async function sessionMiddleware(req: Request, _res: Response, next: NextFunction): Promise<void> {

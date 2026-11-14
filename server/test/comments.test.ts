@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ApiClient, connectMcp, startTestServer } from './helpers.ts';
+import { ApiClient, connectMcp, share, startTestServer } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let owner: ApiClient;
@@ -38,7 +38,7 @@ beforeAll(async () => {
   mainId = (await owner.get(`/api/projects/${projectId}`)).data.files.find((file: { path: string }) => file.path === 'main.tex').id;
   viewer = new ApiClient(server.base);
   await viewer.signup('viewer@example.com', 'Vic');
-  await owner.post(`/api/projects/${projectId}/members`, { email: 'viewer@example.com', role: 'viewer' });
+  await share(owner, viewer, projectId, 'viewer@example.com', 'viewer');
 });
 
 afterAll(() => server.close());

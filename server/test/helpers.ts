@@ -58,3 +58,11 @@ export async function connectMcp(base: string, token: string) {
     },
   };
 }
+
+/** Shares a project the way people do: the owner invites an email, and that person accepts. */
+export async function share(owner: ApiClient, member: ApiClient, projectId: string, email: string, role: 'editor' | 'viewer') {
+  const invited = await owner.post(`/api/projects/${projectId}/members`, { email, role });
+  if (!invited.data.invite) throw new Error(`Inviting ${email} failed: ${JSON.stringify(invited.data)}`);
+  const accepted = await member.post(`/api/invites/${invited.data.invite.token}/accept`);
+  if (accepted.status !== 200) throw new Error(`Accepting the invite failed: ${JSON.stringify(accepted.data)}`);
+}

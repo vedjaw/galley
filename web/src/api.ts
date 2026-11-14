@@ -5,6 +5,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** Version of the profile photo; null without one. */
+  photo?: string | null;
 }
 
 export interface Project {
@@ -83,6 +85,7 @@ export interface ThreadComment {
   id: string;
   author_id: string;
   author_name: string;
+  author_photo?: string | null;
   client_label: string | null;
   body: string;
   created_at: string;
@@ -114,6 +117,7 @@ export interface Member {
   name: string;
   email: string;
   role: Role;
+  photo?: string | null;
 }
 
 export interface Invite {
@@ -122,6 +126,18 @@ export interface Invite {
   role: 'editor' | 'viewer';
   token: string;
   created_at: string;
+  /** Whether someone already has an account with this email. */
+  has_account?: boolean;
+}
+
+/** An invitation addressed to the signed-in account, waiting for an answer. */
+export interface PendingInvitation {
+  token: string;
+  role: 'editor' | 'viewer';
+  created_at: string;
+  project_id: string;
+  project_name: string;
+  invited_by: string;
 }
 
 export interface ApiToken {

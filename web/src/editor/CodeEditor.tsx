@@ -14,6 +14,7 @@ export interface Peer {
   id: string;
   name: string;
   color: string;
+  photo?: string | null;
 }
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected' | 'denied';
@@ -88,7 +89,7 @@ export function CodeEditor(props: Props) {
 
     const awareness = provider.awareness!;
     const color = userColor(user.id);
-    awareness.setLocalStateField('user', { id: user.id, name: user.name, color, colorLight: color.replace(')', ' / 0.22)') });
+    awareness.setLocalStateField('user', { id: user.id, name: user.name, photo: user.photo ?? null, color, colorLight: color.replace(')', ' / 0.22)') });
     const reportPeers = () => {
       const peers = new Map<string, Peer>();
       awareness.getStates().forEach((state, clientId) => {

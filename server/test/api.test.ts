@@ -44,10 +44,17 @@ describe('projects and permissions', () => {
     expect((await other.get('/api/projects')).data.projects).toHaveLength(0);
   });
 
-  it('lets the owner add, change and remove a member', async () => {
-    const added = await owner.post(`/api/projects/${projectId}/members`, { email: 'bob@example.com', role: 'viewer' });
-    expect(added.data.member.role).toBe('viewer');
-    const bobId = added.data.member.id;
+  it('lets the owner invite, change and remove a member', async () => {
+    const invited = await owner.post(`/api/projects/${projectId}/members`, { email: 'bob@example.com', role: 'viewer' });
+    expect(invited.data.invite).toMatchObject({ email: 'bob@example.com', role: 'viewer', has_account: true });
+    // Nothing changes for Bob until he accepts; meanwhile the invitation waits on his home page.
+    expect((await other.get(`/api/projects/${projectId}`)).status).toBe(404);
+    expect((await other.get('/api/invites')).data.invites).toEqual([
+      expect.objectContaining({ project_id: projectId, project_name: 'Paper', role: 'viewer', invited_by: 'Olivia Owner' }),
+    ]);
+    expect((await other.post(`/api/invites/${invited.data.invite.token}/accept`)).data.projectId).toBe(projectId);
+    expect((await other.get('/api/invites')).data.invites).toEqual([]);
+    const bobId = (await other.get('/api/auth/me')).data.user.id;
 
     expect((await other.get(`/api/projects/${projectId}`)).data.role).toBe('viewer');
     expect((await other.post(`/api/projects/${projectId}/files`, { path: 'notes.tex' })).status).toBe(403);
@@ -73,6 +80,42 @@ describe('projects and permissions', () => {
     expect(signup.data.projectId).toBe(projectId);
     expect((await carol.get(`/api/projects/${projectId}`)).data.role).toBe('editor');
     expect((await carol.get(`/api/invites/${token}`)).status).toBe(404);
+  });
+
+  it('keeps an invite for the address it was sent to', async () => {
+    const token = (await owner.post(`/api/projects/${projectId}/members`, { email: 'dave@example.com', role: 'editor' })).data.invite.token;
+    // Neither the owner opening the link nor anyone else can use it up or throw it away.
+    expect((await owner.post(`/api/invites/${token}/accept`)).status).toBe(403);
+    expect((await other.post(`/api/invites/${token}/decline`)).status).toBe(403);
+    const stranger = await new ApiClient(server.base).post('/api/auth/signup', { email: 'mallory@example.com', name: 'Mallory', password: 'correct horse battery', invite: token });
+    expect(stranger.status).toBe(403);
+    expect((await new ApiClient(server.base).get(`/api/invites/${token}`)).data.email).toBe('dave@example.com');
+
+    const dave = new ApiClient(server.base);
+    await dave.signup('dave@example.com', 'Dave', { invite: token });
+    expect((await dave.get(`/api/projects/${projectId}`)).data.role).toBe('editor');
+  });
+
+  it('lets the invitee decline', async () => {
+    await owner.post(`/api/projects/${projectId}/members`, { email: 'bob@example.com', role: 'editor' });
+    const [pending] = (await other.get('/api/invites')).data.invites;
+    expect((await other.post(`/api/invites/${pending.token}/decline`)).status).toBe(200);
+    expect((await owner.get(`/api/projects/${projectId}/members`)).data.invites.map((item: { email: string }) => item.email)).not.toContain('bob@example.com');
+    expect((await other.get(`/api/projects/${projectId}`)).status).toBe(404);
+  });
+
+  it('keeps a profile photo and shows it only to signed-in people', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const saved = await owner.request('PUT', '/api/auth/me/photo', new Uint8Array(png));
+    const me = (await owner.get('/api/auth/me')).data.user;
+    expect(me.photo).toBe(saved.data.user.photo);
+    const served = await other.get(`/api/users/${me.id}/photo?v=${me.photo}`);
+    expect(served.status).toBe(200);
+    expect(Buffer.from(served.data)).toEqual(png);
+    expect((await new ApiClient(server.base).get(`/api/users/${me.id}/photo`)).status).toBe(401);
+    expect((await owner.request('PUT', '/api/auth/me/photo', new TextEncoder().encode('<svg onload="alert(1)"/>'))).status).toBe(400);
+    expect((await owner.delete('/api/auth/me/photo')).data.user.photo).toBeNull();
+    expect((await other.get(`/api/users/${me.id}/photo`)).status).toBe(404);
   });
 
   it('validates file paths', async () => {

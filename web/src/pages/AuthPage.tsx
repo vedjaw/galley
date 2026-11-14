@@ -16,12 +16,16 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   const [redirect, setRedirect] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState<string | null>(null);
 
   useEffect(() => {
     if (!invite) return;
     api
       .get<{ email: string }>(`/invites/${invite}`)
-      .then(({ email }) => setForm((current) => (current.email ? current : { ...current, email })))
+      .then(({ email }) => {
+        setInviteEmail(email);
+        setForm((current) => (current.email ? current : { ...current, email }));
+      })
       .catch(() => {});
   }, [invite]);
 
@@ -73,7 +77,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
           )}
           <label className="field">
             <span>Email</span>
-            <input className="input" type="email" autoComplete="email" required {...field('email')} />
+            <input className="input" type="email" autoComplete="email" required readOnly={mode === 'signup' && Boolean(inviteEmail)} {...field('email')} />
           </label>
           <label className="field">
             <span>Password</span>

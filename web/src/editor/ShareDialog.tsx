@@ -27,6 +27,8 @@ interface Members {
 interface Shared {
   email: string;
   link: string;
+  /** The person already had access, so only their role changed. */
+  roleChanged: boolean;
   hasAccount: boolean;
   emailed: boolean;
   emailError: string | null;
@@ -72,8 +74,15 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
         `/projects/${projectId}/members`,
         { email, role: newRole, send },
       );
-      if (!send) await navigator.clipboard.writeText(result.link).catch(() => {});
-      setShared({ email, link: result.link, hasAccount: Boolean(result.member), emailed: result.emailed, emailError: result.emailError });
+      if (!send && result.invite) await navigator.clipboard.writeText(result.link).catch(() => {});
+      setShared({
+        email,
+        link: result.link,
+        roleChanged: Boolean(result.member),
+        hasAccount: Boolean(result.member || result.invite?.has_account),
+        emailed: result.emailed,
+        emailError: result.emailError,
+      });
       setEmail('');
       await load();
     } catch (err) {
@@ -134,18 +143,21 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
           </div>
           <p className="muted small" style={{ margin: '6px 0 0' }}>
             {mail
-              ? 'Email invite sends them a link; Copy link gives you one to send yourself. People with an account get access right away, and others create one from the link.'
-              : 'People with an account get access right away, and others create one from the link. Email isn’t set up on this server, so send them the link yourself.'}
+              ? 'Email invite sends them a link; Copy link gives you one to send yourself. They accept from the link, or from their Galley home page once signed in with that email.'
+              : 'They accept from the link you send them, or from their Galley home page once signed in with that email. Email isn’t set up on this server.'}
           </p>
           {shared && (
             <div className="notice small" style={{ marginTop: 8, display: 'block' }}>
               <div>
-                {shared.hasAccount ? `${shared.email} now has access.` : `${shared.email} is invited.`}{' '}
-                {shared.emailed
-                  ? 'Galley emailed them this link.'
-                  : shared.emailError
-                    ? `The email could not be sent (${shared.emailError}), so send them this link yourself.`
-                    : 'The link is copied: send it to them.'}
+                {shared.roleChanged
+                  ? `${shared.email} already has access; their role is updated.`
+                  : `${shared.email} is invited${shared.hasAccount ? '' : ' (they will create an account with this email)'}. ${
+                      shared.emailed
+                        ? 'Galley emailed them this link.'
+                        : shared.emailError
+                          ? `The email could not be sent (${shared.emailError}), so send them this link yourself.`
+                          : 'The link is copied: send it to them.'
+                    }`}
               </div>
               <div className="row" style={{ marginTop: 6 }}>
                 <input className="input" style={{ flex: 1, minWidth: 0 }} readOnly value={shared.link} aria-label="Link to share" onFocus={(event) => event.currentTarget.select()} />
@@ -160,7 +172,7 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
         <>
           <div className="section-title">People with access</div>
           <div className="member-row">
-            <Avatar id={data.owner.id} name={data.owner.name} size={30} />
+            <Avatar id={data.owner.id} name={data.owner.name} photo={data.owner.photo} size={30} />
             <div className="who">
               <div>
                 {data.owner.name} {data.owner.id === user.id && <span className="faint">(you)</span>}
@@ -171,7 +183,7 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
           </div>
           {data.members.map((member) => (
             <div className="member-row" key={member.id}>
-              <Avatar id={member.id} name={member.name} size={30} />
+              <Avatar id={member.id} name={member.name} photo={member.photo} size={30} />
               <div className="who">
                 <div>
                   {member.name} {member.id === user.id && <span className="faint">(you)</span>}
@@ -205,7 +217,7 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
                   </span>
                   <div className="who">
                     <div>{item.email}</div>
-                    <div className="muted small">Not signed up yet</div>
+                    <div className="muted small">{item.has_account ? 'Waiting for them to accept' : 'Waiting for them to sign up and accept'}</div>
                   </div>
                   {mail && (
                     <button

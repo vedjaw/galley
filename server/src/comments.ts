@@ -2,6 +2,7 @@ import * as Y from 'yjs';
 import type { Role } from './access.ts';
 import { canEdit } from './access.ts';
 import type { User } from './auth.ts';
+import { photoVersion } from './auth.ts';
 import { docName, hocuspocus } from './collab.ts';
 import { db } from './db.ts';
 import { publish } from './events.ts';
@@ -43,6 +44,7 @@ export interface CommentView {
   id: string;
   author_id: string;
   author_name: string;
+  author_photo: string | null;
   client_label: string | null;
   body: string;
   created_at: Date;
@@ -180,8 +182,11 @@ export async function listThreads(projectId: string, options: { fileId?: string;
   if (!threads.length) return [];
   const comments = await db.query<CommentRow>('SELECT * FROM comments WHERE thread_id = ANY($1) ORDER BY created_at, id', [threads.map((thread) => thread.id)]);
   const userIds = [...new Set([...comments.map((comment) => comment.author_id), ...threads.flatMap((thread) => (thread.resolved_by ? [thread.resolved_by] : []))])];
-  const users = userIds.length ? await db.query<{ id: string; name: string }>('SELECT id, name FROM users WHERE id = ANY($1)', [userIds]) : [];
+  const users = userIds.length
+    ? await db.query<{ id: string; name: string; avatar_updated_at: Date | null }>('SELECT id, name, avatar_updated_at FROM users WHERE id = ANY($1)', [userIds])
+    : [];
   const names = new Map(users.map((user) => [user.id, user.name]));
+  const photos = new Map(users.map((user) => [user.id, photoVersion(user.avatar_updated_at)]));
 
   const places = new Map<string, { from: number; to: number; line: number; detached: boolean }>();
   for (const fileId of new Set(threads.map((thread) => thread.file_id))) {
@@ -201,6 +206,7 @@ export async function listThreads(projectId: string, options: { fileId?: string;
       id: comment.id,
       author_id: comment.author_id,
       author_name: names.get(comment.author_id) ?? 'Unknown',
+      author_photo: photos.get(comment.author_id) ?? null,
       client_label: comment.client_label,
       body: comment.body,
       created_at: comment.created_at,
