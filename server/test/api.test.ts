@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseSynctex, pdfToSource, sourceToPdf } from '../../web/src/editor/synctex.ts';
-import { ApiClient, startTestServer } from './helpers.ts';
+import { ApiClient, latestCode, startTestServer } from './helpers.ts';
 
 let server: Awaited<ReturnType<typeof startTestServer>>;
 let owner: ApiClient;
@@ -24,7 +24,8 @@ afterAll(async () => {
 describe('auth', () => {
   it('rejects duplicate emails, wrong passwords and missing CSRF headers', async () => {
     const client = new ApiClient(server.base);
-    expect((await client.post('/api/auth/signup', { email: 'OWNER@example.com', name: 'x', password: 'whatever123' })).status).toBe(409);
+    // Sign-up stops at the first step for an address that already has an account.
+    expect((await client.post('/api/auth/signup/code', { email: 'OWNER@example.com' })).status).toBe(409);
     expect((await client.post('/api/auth/login', { email: 'owner@example.com', password: 'nope-nope' })).status).toBe(401);
     expect((await client.request('POST', '/api/auth/login', { email: 'owner@example.com', password: 'x' }, { 'x-requested-with': '' })).status).toBe(403);
     expect((await client.post('/api/auth/login', { email: 'owner@example.com', password: 'correct horse battery' })).status).toBe(200);
@@ -75,9 +76,12 @@ describe('projects and permissions', () => {
     const invited = await owner.post(`/api/projects/${projectId}/members`, { email: 'carol@example.com', role: 'editor' });
     const token = invited.data.invite.token;
     const carol = new ApiClient(server.base);
-    expect((await carol.get(`/api/invites/${token}`)).data).toMatchObject({ projectName: 'Paper', role: 'editor' });
-    const signup = await carol.post('/api/auth/signup', { email: 'carol@example.com', name: 'Carol', password: 'correct horse battery', invite: token });
-    expect(signup.data.projectId).toBe(projectId);
+    const info = (await carol.get(`/api/invites/${token}`)).data;
+    expect(info).toMatchObject({ projectName: 'Paper', role: 'editor', forYou: null });
+    expect(info).not.toHaveProperty('email');
+    // An account needs the code emailed to its address: the link alone is not enough.
+    expect((await carol.post('/api/auth/signup', { email: 'carol@example.com', name: 'Carol', password: 'correct horse battery', invite: token })).status).toBe(400);
+    await carol.signup('carol@example.com', 'Carol', { invite: token });
     expect((await carol.get(`/api/projects/${projectId}`)).data.role).toBe('editor');
     expect((await carol.get(`/api/invites/${token}`)).status).toBe(404);
   });
@@ -87,13 +91,27 @@ describe('projects and permissions', () => {
     // Neither the owner opening the link nor anyone else can use it up or throw it away.
     expect((await owner.post(`/api/invites/${token}/accept`)).status).toBe(403);
     expect((await other.post(`/api/invites/${token}/decline`)).status).toBe(403);
-    const stranger = await new ApiClient(server.base).post('/api/auth/signup', { email: 'mallory@example.com', name: 'Mallory', password: 'correct horse battery', invite: token });
-    expect(stranger.status).toBe(403);
-    expect((await new ApiClient(server.base).get(`/api/invites/${token}`)).data.email).toBe('dave@example.com');
+    const stranger = new ApiClient(server.base);
+    expect((await stranger.post('/api/auth/signup/code', { email: 'mallory@example.com', invite: token })).status).toBe(403);
+    expect((await stranger.post('/api/auth/signup', { email: 'mallory@example.com', name: 'Mallory', password: 'correct horse battery', invite: token, code: '000000' })).status).toBe(403);
+    // Holding the link reveals nothing about who it is for; a signed-in visitor only learns that it is not theirs.
+    expect((await stranger.get(`/api/invites/${token}`)).data).not.toHaveProperty('email');
+    expect((await owner.get(`/api/invites/${token}`)).data.forYou).toBe(false);
 
     const dave = new ApiClient(server.base);
     await dave.signup('dave@example.com', 'Dave', { invite: token });
     expect((await dave.get(`/api/projects/${projectId}`)).data.role).toBe('editor');
+  });
+
+  it('creates an account only with the code emailed to its address', async () => {
+    const eve = new ApiClient(server.base);
+    expect((await eve.post('/api/auth/signup/code', { email: 'eve@example.com' })).status).toBe(200);
+    const code = latestCode('eve@example.com');
+    const attempt = (guess: string) => eve.post('/api/auth/signup', { email: 'eve@example.com', name: 'Eve', password: 'correct horse battery', code: guess });
+    expect((await attempt(code === '000000' ? '111111' : '000000')).status).toBe(400);
+    expect((await attempt(code)).status).toBe(201);
+    expect((await eve.get('/api/auth/me')).data.user.email).toBe('eve@example.com');
+    expect((await new ApiClient(server.base).post('/api/auth/signup/code', { email: 'eve@example.com' })).status).toBe(409);
   });
 
   it('lets the invitee decline', async () => {

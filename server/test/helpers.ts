@@ -1,6 +1,18 @@
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { startServer } from '../src/app.ts';
+import { captureMail } from '../src/mail.ts';
+
+/** Every test server's outgoing email lands here instead of going out over SMTP. */
+export const outbox = captureMail();
+
+/** The newest sign-up code emailed to an address. */
+export function latestCode(email: string): string {
+  const mail = [...outbox].reverse().find((item) => item.to === email && / is your Galley code$/.test(item.subject));
+  const code = mail?.subject.match(/^(\d{6}) /)?.[1];
+  if (!code) throw new Error(`No sign-up code was emailed to ${email}`);
+  return code;
+}
 
 export async function startTestServer() {
   const app = await startServer({ web: 'none', port: 0, host: '127.0.0.1', db: { inMemory: true } });
@@ -41,7 +53,9 @@ export class ApiClient {
   delete = <T = any>(path: string) => this.request<T>('DELETE', path);
 
   async signup(email: string, name = email.split('@')[0], extra: Record<string, unknown> = {}) {
-    const result = await this.post('/api/auth/signup', { email, name, password: 'correct horse battery', ...extra });
+    const asked = await this.post('/api/auth/signup/code', { email, invite: extra.invite });
+    if (asked.status !== 200) throw new Error(`asking for a sign-up code failed: ${JSON.stringify(asked.data)}`);
+    const result = await this.post('/api/auth/signup', { email, name, password: 'correct horse battery', code: latestCode(email), ...extra });
     if (result.status !== 201) throw new Error(`signup failed: ${JSON.stringify(result.data)}`);
     return result.data.user as { id: string; email: string; name: string };
   }

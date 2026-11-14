@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express from 'express';
 import type { User } from '../auth.ts';
 import { createSession, destroySession, hashPassword, photoVersion, rateLimit, requireUser, validatePassword, verifyPassword } from '../auth.ts';
@@ -6,11 +7,14 @@ import { applyAccessChange, closeFileConnections } from '../collab.ts';
 import { config } from '../config.ts';
 import { db, isUniqueViolation } from '../db.ts';
 import { publish } from '../events.ts';
+import type { Invite } from '../invites.ts';
 import { acceptInvite, findInvite } from '../invites.ts';
-import { mailEnabled, passwordResetMail, trySendMail } from '../mail.ts';
+import { mailEnabled, passwordResetMail, signupCodeMail, trySendMail } from '../mail.ts';
 import { HttpError, newId, normalizeEmail, publicOrigin, randomToken, requireString, sha256 } from '../util.ts';
 
 const RESET_LINK_HOURS = 1;
+const SIGNUP_CODE_MINUTES = 15;
+const SIGNUP_CODE_TRIES = 5;
 
 export const authRouter = express.Router();
 
@@ -22,21 +26,69 @@ authRouter.get('/auth/me', (req, res) => {
   res.json({ user: req.user ?? null });
 });
 
+/**
+ * Who may create an account: anyone while registration is open; otherwise the very first person, or someone holding
+ * an invite for the address they sign up with. A wrong address gets no hint of the right one.
+ */
+async function checkSignupAllowed(email: string, inviteToken: string | null): Promise<Invite | null> {
+  const invite = inviteToken ? await findInvite(inviteToken) : null;
+  if (inviteToken && !invite) throw new HttpError(400, 'This invite link is no longer valid');
+  if (invite && invite.email !== email) throw new HttpError(403, 'This invite isn’t for this email address. Use the address the invitation was sent to.');
+  if (config.registration === 'invite' && !invite) {
+    const { count } = (await db.one<{ count: number }>('SELECT count(*)::int AS count FROM users'))!;
+    if (count > 0) throw new HttpError(403, 'Sign-up on this server is by invitation only. Ask a project owner for an invite link.');
+  }
+  return invite;
+}
+
+/** Uses up the sign-up code for an address. A code dies after a few wrong tries or when it expires. */
+async function consumeSignupCode(email: string, code: string): Promise<void> {
+  const used = await db.one(
+    'DELETE FROM email_codes WHERE email = $1 AND code_hash = $2 AND expires_at > now() AND attempts < $3 RETURNING email',
+    [email, sha256(code), SIGNUP_CODE_TRIES],
+  );
+  if (used) return;
+  const row = await db.one<{ attempts: number; expired: boolean }>(
+    'UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 RETURNING attempts, expires_at <= now() AS expired',
+    [email],
+  );
+  if (!row || row.expired || row.attempts > SIGNUP_CODE_TRIES) throw new HttpError(400, 'That code has expired or was tried too often. Ask for a new one.');
+  throw new HttpError(400, 'That code isn’t right. Check the email and try again.');
+}
+
+/**
+ * Step one of signing up: emails a code to the address, so nobody can create an account for an address they cannot
+ * read (an invite link alone is not enough). Without email set up, the code goes to the server log.
+ */
+authRouter.post('/auth/signup/code', async (req, res) => {
+  rateLimit(`signup-code:${req.ip}`, 20, 60 * 60 * 1000);
+  const email = normalizeEmail(req.body?.email);
+  rateLimit(`signup-code:${email}`, 5, 60 * 60 * 1000);
+  await checkSignupAllowed(email, typeof req.body?.invite === 'string' ? req.body.invite : null);
+  if (await db.one('SELECT 1 FROM users WHERE email = $1', [email])) throw new HttpError(409, 'An account with this email already exists. Sign in instead.');
+  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  await db.query(
+    `INSERT INTO email_codes (email, code_hash, expires_at) VALUES ($1, $2, $3)
+     ON CONFLICT (email) DO UPDATE SET code_hash = EXCLUDED.code_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = now()`,
+    [email, sha256(code), new Date(Date.now() + SIGNUP_CODE_MINUTES * 60 * 1000)],
+  );
+  if (mailEnabled()) {
+    const error = await trySendMail(signupCodeMail(email, code, SIGNUP_CODE_MINUTES));
+    if (error) throw new HttpError(502, `The code could not be emailed: ${error}`);
+  } else {
+    console.log(`[auth] Sign-up code for ${email}: ${code}, valid for ${SIGNUP_CODE_MINUTES} minutes (email is not set up on this server)`);
+  }
+  res.json({ ok: true, mail: mailEnabled() });
+});
+
+/** Step two: creates the account with the emailed code, and joins the project if it came from an invite. */
 authRouter.post('/auth/signup', async (req, res) => {
   rateLimit(`signup:${req.ip}`, 20, 60 * 60 * 1000);
   const email = normalizeEmail(req.body?.email);
   const name = requireString(req.body?.name, 'Name', { max: 80 });
   const password = validatePassword(req.body?.password);
-  const inviteToken = typeof req.body?.invite === 'string' ? req.body.invite : null;
-  const invite = inviteToken ? await findInvite(inviteToken) : null;
-  if (inviteToken && !invite) throw new HttpError(400, 'This invite link is no longer valid');
-  if (invite && invite.email !== email) {
-    throw new HttpError(403, `This invite was sent to ${invite.email}. Create your account with that email, or ask the project owner to invite the address you want to use.`);
-  }
-  if (config.registration === 'invite' && !invite) {
-    const { count } = (await db.one<{ count: number }>('SELECT count(*)::int AS count FROM users'))!;
-    if (count > 0) throw new HttpError(403, 'Sign-up on this server is by invitation only. Ask a project owner for an invite link.');
-  }
+  const invite = await checkSignupAllowed(email, typeof req.body?.invite === 'string' ? req.body.invite : null);
+  await consumeSignupCode(email, typeof req.body?.code === 'string' ? req.body.code.trim() : '');
   const user: User = { id: newId(), email, name, photo: null };
   try {
     await db.query('INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4)', [user.id, email, name, await hashPassword(password)]);

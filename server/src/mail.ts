@@ -102,6 +102,17 @@ export function shareMail(options: {
   );
 }
 
+export function signupCodeMail(to: string, code: string, minutes: number): Mail {
+  const before = `Your code to finish creating a Galley account for ${to} is:`;
+  const after = `It works for ${minutes} minutes. If you did not try to create an account, you can ignore this email.`;
+  return {
+    to,
+    subject: `${code} is your Galley code`,
+    text: [before, code, after].join('\n\n'),
+    html: `<p>${escapeHtml(before)}</p>\n<p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p>\n<p>${escapeHtml(after)}</p>`,
+  };
+}
+
 export function passwordResetMail(to: string, link: string): Mail {
   return compose(
     to,

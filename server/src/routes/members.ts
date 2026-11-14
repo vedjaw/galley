@@ -148,7 +148,8 @@ membersRouter.get('/invites/:token', async (req, res) => {
     'SELECT p.name, u.name AS inviter FROM projects p JOIN users u ON u.id = $2 WHERE p.id = $1',
     [invite.project_id, invite.invited_by],
   );
-  res.json({ projectName: details?.name, invitedBy: details?.inviter, role: invite.role, email: invite.email });
+  // Never the invited address: anyone holding the link may see this. A signed-in visitor only learns whether it is theirs.
+  res.json({ projectName: details?.name, invitedBy: details?.inviter, role: invite.role, forYou: req.user ? req.user.email === invite.email : null });
 });
 
 membersRouter.post('/invites/:token/accept', async (req, res) => {

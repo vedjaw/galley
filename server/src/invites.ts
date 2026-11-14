@@ -22,7 +22,7 @@ export const findInvite = (token: string) => db.one<Invite>('SELECT * FROM invit
  */
 export function requireInvitee(invite: Invite, user: User): void {
   if (user.email !== invite.email) {
-    throw new HttpError(403, `This invite was sent to ${invite.email}, but you are signed in as ${user.email}. Sign in as ${invite.email} to answer it.`);
+    throw new HttpError(403, 'This invite isn’t for your account. Sign in with the email address it was sent to.');
   }
 }
 

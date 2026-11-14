@@ -1,9 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { captureMail } from '../src/mail.ts';
-import { ApiClient, startTestServer } from './helpers.ts';
-
-// Must run before the server starts sending: mail goes to this list instead of SMTP.
-const outbox = captureMail();
+import { ApiClient, outbox, startTestServer } from './helpers.ts';
 const lastMailTo = (to: string) => [...outbox].reverse().find((mail) => mail.to === to);
 
 let server: Awaited<ReturnType<typeof startTestServer>>;

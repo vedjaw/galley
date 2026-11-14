@@ -8,7 +8,8 @@ interface InviteInfo {
   projectName: string;
   invitedBy: string;
   role: 'editor' | 'viewer';
-  email: string;
+  /** For a signed-in visitor, whether the invite is for their address; null when signed out. */
+  forYou: boolean | null;
 }
 
 export function InvitePage() {
@@ -24,7 +25,7 @@ export function InvitePage() {
       .get<InviteInfo>(`/invites/${token}`)
       .then(setInvite)
       .catch((err) => setError(errorMessage(err)));
-  }, [token]);
+  }, [token, user?.id]);
 
   async function accept() {
     setBusy(true);
@@ -62,7 +63,7 @@ export function InvitePage() {
             <p className="muted">
               {invite.invitedBy} invited you as {invite.role === 'editor' ? 'an editor' : 'a viewer'}.
             </p>
-            {user && user.email === invite.email && (
+            {user && invite.forYou && (
               <>
                 <p className="small muted">You are signed in as {user.email}.</p>
                 <div style={{ display: 'grid', gap: 8 }}>
@@ -75,11 +76,10 @@ export function InvitePage() {
                 </div>
               </>
             )}
-            {user && user.email !== invite.email && (
+            {user && invite.forYou === false && (
               <>
                 <div className="notice notice-warning small">
-                  This invite is for {invite.email}, but you are signed in as {user.email}. Sign in as {invite.email} to answer it, or ask{' '}
-                  {invite.invitedBy} to invite {user.email} instead.
+                  This invite isn’t for your account. Sign out, then sign in or create an account with the email address the invitation was sent to.
                 </div>
                 <button className="btn btn-block" style={{ marginTop: 12 }} onClick={() => void logout()}>
                   Sign out
@@ -89,7 +89,7 @@ export function InvitePage() {
             {!user && (
               <div style={{ display: 'grid', gap: 8 }}>
                 <p className="small muted" style={{ margin: 0 }}>
-                  Use {invite.email} to create your account or sign in.
+                  Use the email address the invitation was sent to.
                 </p>
                 <Link className="btn btn-primary btn-block" to={`/signup?${query}`}>
                   Create an account

@@ -1729,3 +1729,22 @@ img.avatar {
 .pending-invitation-name {
   font-weight: 600;
 }
+
+/* A button that reads as a link (secondary actions in running text). */
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.link-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
