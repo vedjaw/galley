@@ -35,6 +35,17 @@ export const config = {
   sessionDays: int('SESSION_DAYS', 30),
   trustProxy: process.env.TRUST_PROXY ?? (isProduction ? '1' : 'loopback'),
   maxUploadBytes: int('MAX_UPLOAD_MB', 25) * 1024 * 1024,
+  /** SMTP for share invites and password resets (see mail.ts); null when not set up. */
+  mail:
+    process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASSWORD
+      ? {
+          host: process.env.SMTP_HOST,
+          port: int('SMTP_PORT', 465),
+          user: process.env.SMTP_USER,
+          password: process.env.SMTP_PASSWORD,
+          from: process.env.MAIL_FROM || `Galley <${process.env.SMTP_USER}>`,
+        }
+      : null,
   compile: {
     timeoutMs: int('COMPILE_TIMEOUT_MS', 90_000),
     concurrency: Math.max(1, int('COMPILE_CONCURRENCY', 2)),

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import type { Request } from 'express';
+import { config } from './config.ts';
 
 export class HttpError extends Error {
   status: number;
@@ -11,6 +13,9 @@ export class HttpError extends Error {
 export const newId = () => crypto.randomBytes(9).toString('base64url');
 export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
 export const sha256 = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
+
+/** The site's address for links in emails and MCP replies: PUBLIC_URL, or else the address the request came to. */
+export const publicOrigin = (req: Request) => config.publicUrl ?? `${req.protocol}://${req.get('host')}`;
 
 export function toBuffer(value: Uint8Array | null | undefined): Buffer | null {
   if (!value) return null;

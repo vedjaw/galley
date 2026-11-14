@@ -1,10 +1,10 @@
-import { Link2, Trash2, UserPlus, Users } from 'lucide-react';
+import { Link2, Mail, Send, Trash2, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, errorMessage } from '../api.ts';
 import type { Invite, Member, Role } from '../api.ts';
 import { Avatar, CopyButton, Modal } from '../components/ui.tsx';
-import { useUser } from '../session.tsx';
+import { useSession, useUser } from '../session.tsx';
 import { useToast } from '../toasts.tsx';
 
 interface Props {
@@ -23,6 +23,15 @@ interface Members {
   invites: Invite[];
 }
 
+/** What the owner can pass on after adding someone: the link, and whether Galley emailed it. */
+interface Shared {
+  email: string;
+  link: string;
+  hasAccount: boolean;
+  emailed: boolean;
+  emailError: string | null;
+}
+
 const inviteUrl = (token: string) => `${window.location.origin}/invite/${token}`;
 
 export function ShareDialog({ projectId, projectName, role, version, onClose, onLeft }: Props) {
@@ -34,6 +43,8 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isOwner = role === 'owner';
+  const { mail } = useSession();
+  const [shared, setShared] = useState<Shared | null>(null);
 
   const load = useCallback(() => api.get<Members>(`/projects/${projectId}/members`).then(setData), [projectId]);
   useEffect(() => {
@@ -51,17 +62,18 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
     }
   }
 
-  async function invite(event: FormEvent) {
-    event.preventDefault();
+  /** Gives the person access (or an invite), then emails them the link or copies it for the owner to send. */
+  async function add(send: boolean) {
     setBusy(true);
     setError('');
+    setShared(null);
     try {
-      const result = await api.post<{ member?: Member; invite?: Invite }>(`/projects/${projectId}/members`, { email, role: newRole });
-      if (result.member) notify(`${result.member.name} can now ${newRole === 'editor' ? 'edit' : 'view'} this project`, { tone: 'success' });
-      if (result.invite) {
-        await navigator.clipboard.writeText(inviteUrl(result.invite.token)).catch(() => {});
-        notify(`${email} doesn’t have an account yet. Invite link copied: send it to them.`, { tone: 'success' });
-      }
+      const result = await api.post<{ member?: Member; invite?: Invite; link: string; emailed: boolean; emailError: string | null }>(
+        `/projects/${projectId}/members`,
+        { email, role: newRole, send },
+      );
+      if (!send) await navigator.clipboard.writeText(result.link).catch(() => {});
+      setShared({ email, link: result.link, hasAccount: Boolean(result.member), emailed: result.emailed, emailError: result.emailError });
       setEmail('');
       await load();
     } catch (err) {
@@ -81,7 +93,13 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
   return (
     <Modal title={`Share “${projectName}”`} icon={<Users size={18} />} onClose={onClose}>
       {isOwner && (
-        <form onSubmit={invite} style={{ marginBottom: 6 }}>
+        <form
+          onSubmit={(event: FormEvent) => {
+            event.preventDefault();
+            void add(mail);
+          }}
+          style={{ marginBottom: 6 }}
+        >
           <div className="row">
             <input
               className="input"
@@ -97,13 +115,44 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
               <option value="editor">Can edit</option>
               <option value="viewer">Can view</option>
             </select>
-            <button className="btn btn-primary" disabled={busy || !email}>
-              <UserPlus size={15} /> Add
-            </button>
+          </div>
+          <div className="row" style={{ marginTop: 8, justifyContent: 'flex-end' }}>
+            {mail ? (
+              <>
+                <button type="button" className="btn" disabled={busy || !email} onClick={() => void add(false)}>
+                  <Link2 size={15} /> Copy link
+                </button>
+                <button className="btn btn-primary" disabled={busy || !email}>
+                  <Send size={15} /> Email invite
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-primary" disabled={busy || !email}>
+                <UserPlus size={15} /> Add
+              </button>
+            )}
           </div>
           <p className="muted small" style={{ margin: '6px 0 0' }}>
-            People who already have an account are added right away. Others get an invite link to send them.
+            {mail
+              ? 'Email invite sends them a link; Copy link gives you one to send yourself. People with an account get access right away, and others create one from the link.'
+              : 'People with an account get access right away, and others create one from the link. Email isn’t set up on this server, so send them the link yourself.'}
           </p>
+          {shared && (
+            <div className="notice small" style={{ marginTop: 8, display: 'block' }}>
+              <div>
+                {shared.hasAccount ? `${shared.email} now has access.` : `${shared.email} is invited.`}{' '}
+                {shared.emailed
+                  ? 'Galley emailed them this link.'
+                  : shared.emailError
+                    ? `The email could not be sent (${shared.emailError}), so send them this link yourself.`
+                    : 'The link is copied: send it to them.'}
+              </div>
+              <div className="row" style={{ marginTop: 6 }}>
+                <input className="input" style={{ flex: 1, minWidth: 0 }} readOnly value={shared.link} aria-label="Link to share" onFocus={(event) => event.currentTarget.select()} />
+                <CopyButton text={shared.link} label="Copy" />
+              </div>
+            </div>
+          )}
         </form>
       )}
       {error && <p className="error-text">{error}</p>}
@@ -158,6 +207,16 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
                     <div>{item.email}</div>
                     <div className="muted small">Not signed up yet</div>
                   </div>
+                  {mail && (
+                    <button
+                      className="icon-btn"
+                      title="Email the invite again"
+                      aria-label={`Email the invite to ${item.email} again`}
+                      onClick={() => run(() => api.post(`/projects/${projectId}/invites/${item.id}/send`), `Invite emailed to ${item.email}`)}
+                    >
+                      <Mail size={15} />
+                    </button>
+                  )}
                   <CopyButton text={inviteUrl(item.token)} label="Copy invite link" />
                   {roleSelect(item.role, (next) => run(() => api.patch(`/projects/${projectId}/invites/${item.id}`, { role: next })), `Role for ${item.email}`)}
                   <button

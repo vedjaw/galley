@@ -8,6 +8,8 @@ interface SessionState {
   loading: boolean;
   user: User | null;
   registration: 'open' | 'invite';
+  /** Whether this server can send email (share invites, password resets). */
+  mail: boolean;
 }
 
 interface SessionValue extends SessionState {
@@ -18,11 +20,11 @@ interface SessionValue extends SessionState {
 const SessionContext = createContext<SessionValue | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [state, setState] = useState<SessionState>({ loading: true, user: null, registration: 'open' });
+  const [state, setState] = useState<SessionState>({ loading: true, user: null, registration: 'open', mail: false });
 
   useEffect(() => {
-    Promise.all([api.get<{ user: User | null }>('/auth/me'), api.get<{ registration: 'open' | 'invite' }>('/config')])
-      .then(([me, config]) => setState({ loading: false, user: me.user, registration: config.registration }))
+    Promise.all([api.get<{ user: User | null }>('/auth/me'), api.get<{ registration: 'open' | 'invite'; mail?: boolean }>('/config')])
+      .then(([me, config]) => setState({ loading: false, user: me.user, registration: config.registration, mail: Boolean(config.mail) }))
       .catch(() => setState((current) => ({ ...current, loading: false })));
   }, []);
 

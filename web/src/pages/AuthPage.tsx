@@ -86,6 +86,11 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
               {...field('password')}
             />
           </label>
+          {mode === 'login' && (
+            <p className="small" style={{ margin: '-4px 0 12px', textAlign: 'right' }}>
+              <Link to={`/forgot-password${form.email ? `?email=${encodeURIComponent(form.email)}` : ''}`}>Forgot password?</Link>
+            </p>
+          )}
           {error && <p className="error-text">{error}</p>}
           <button className="btn btn-primary btn-block" disabled={busy}>
             {mode === 'login' ? 'Sign in' : 'Create account'}

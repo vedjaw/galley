@@ -12,6 +12,12 @@ services:
       # Only the first account and people with invite links can sign up.
       REGISTRATION: invite
       COMPILE_CONCURRENCY: "2"
+      # Optional email for share invites and password resets; see .env.example.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       # Leave unset to use the embedded database stored in the galley-data volume.
       # DATABASE_URL: postgres://user:password@host:5432/galley
     volumes:
