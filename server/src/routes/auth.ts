@@ -9,12 +9,16 @@ import { db, isUniqueViolation } from '../db.ts';
 import { publish } from '../events.ts';
 import type { Invite } from '../invites.ts';
 import { acceptInvite, findInvite } from '../invites.ts';
-import { mailEnabled, passwordResetMail, signupCodeMail, trySendMail } from '../mail.ts';
+import { loginCodeMail, mailEnabled, passwordResetMail, signupCodeMail, trySendMail } from '../mail.ts';
 import { HttpError, newId, normalizeEmail, publicOrigin, randomToken, requireString, sha256 } from '../util.ts';
 
 const RESET_LINK_HOURS = 1;
-const SIGNUP_CODE_MINUTES = 15;
-const SIGNUP_CODE_TRIES = 5;
+/** How long an emailed code (for signing up or signing in) works, and how many wrong tries it survives. */
+const CODE_MINUTES = 15;
+const CODE_TRIES = 5;
+const CODE_GONE = 'That code has expired or was tried too often. Ask for a new one.';
+
+const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 
 export const authRouter = express.Router();
 
@@ -41,18 +45,22 @@ async function checkSignupAllowed(email: string, inviteToken: string | null): Pr
   return invite;
 }
 
-/** Uses up the sign-up code for an address. A code dies after a few wrong tries or when it expires. */
-async function consumeSignupCode(email: string, code: string): Promise<void> {
+/**
+ * Uses up an emailed code: a sign-up code (email_codes, by address) or a sign-in code (login_codes, by account).
+ * A code dies after a few wrong tries or when it expires.
+ */
+async function consumeCode(table: 'email_codes' | 'login_codes', key: string, code: string): Promise<void> {
+  const column = table === 'email_codes' ? 'email' : 'user_id';
   const used = await db.one(
-    'DELETE FROM email_codes WHERE email = $1 AND code_hash = $2 AND expires_at > now() AND attempts < $3 RETURNING email',
-    [email, sha256(code), SIGNUP_CODE_TRIES],
+    `DELETE FROM ${table} WHERE ${column} = $1 AND code_hash = $2 AND expires_at > now() AND attempts < $3 RETURNING 1`,
+    [key, sha256(code), CODE_TRIES],
   );
   if (used) return;
   const row = await db.one<{ attempts: number; expired: boolean }>(
-    'UPDATE email_codes SET attempts = attempts + 1 WHERE email = $1 RETURNING attempts, expires_at <= now() AS expired',
-    [email],
+    `UPDATE ${table} SET attempts = attempts + 1 WHERE ${column} = $1 RETURNING attempts, expires_at <= now() AS expired`,
+    [key],
   );
-  if (!row || row.expired || row.attempts > SIGNUP_CODE_TRIES) throw new HttpError(400, 'That code has expired or was tried too often. Ask for a new one.');
+  if (!row || row.expired || row.attempts > CODE_TRIES) throw new HttpError(400, CODE_GONE);
   throw new HttpError(400, 'That code isn’t right. Check the email and try again.');
 }
 
@@ -66,17 +74,17 @@ authRouter.post('/auth/signup/code', async (req, res) => {
   rateLimit(`signup-code:${email}`, 5, 60 * 60 * 1000);
   await checkSignupAllowed(email, typeof req.body?.invite === 'string' ? req.body.invite : null);
   if (await db.one('SELECT 1 FROM users WHERE email = $1', [email])) throw new HttpError(409, 'An account with this email already exists. Sign in instead.');
-  const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const code = newCode();
   await db.query(
     `INSERT INTO email_codes (email, code_hash, expires_at) VALUES ($1, $2, $3)
      ON CONFLICT (email) DO UPDATE SET code_hash = EXCLUDED.code_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = now()`,
-    [email, sha256(code), new Date(Date.now() + SIGNUP_CODE_MINUTES * 60 * 1000)],
+    [email, sha256(code), new Date(Date.now() + CODE_MINUTES * 60 * 1000)],
   );
   if (mailEnabled()) {
-    const error = await trySendMail(signupCodeMail(email, code, SIGNUP_CODE_MINUTES));
+    const error = await trySendMail(signupCodeMail(email, code, CODE_MINUTES));
     if (error) throw new HttpError(502, `The code could not be emailed: ${error}`);
   } else {
-    console.log(`[auth] Sign-up code for ${email}: ${code}, valid for ${SIGNUP_CODE_MINUTES} minutes (email is not set up on this server)`);
+    console.log(`[auth] Sign-up code for ${email}: ${code}, valid for ${CODE_MINUTES} minutes (email is not set up on this server)`);
   }
   res.json({ ok: true, mail: mailEnabled() });
 });
@@ -88,7 +96,7 @@ authRouter.post('/auth/signup', async (req, res) => {
   const name = requireString(req.body?.name, 'Name', { max: 80 });
   const password = validatePassword(req.body?.password);
   const invite = await checkSignupAllowed(email, typeof req.body?.invite === 'string' ? req.body.invite : null);
-  await consumeSignupCode(email, typeof req.body?.code === 'string' ? req.body.code.trim() : '');
+  await consumeCode('email_codes', email, typeof req.body?.code === 'string' ? req.body.code.trim() : '');
   const user: User = { id: newId(), email, name, photo: null };
   try {
     await db.query('INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4)', [user.id, email, name, await hashPassword(password)]);
@@ -101,17 +109,47 @@ authRouter.post('/auth/signup', async (req, res) => {
   res.status(201).json({ user, projectId: invite?.project_id ?? null });
 });
 
+/** Signs in with the password, or with a code from /auth/login/code instead. */
 authRouter.post('/auth/login', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   rateLimit(`login:${req.ip}:${email}`, 10, 15 * 60 * 1000);
-  const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const row = await db.one<User & { password_hash: string; avatar_updated_at: Date | null }>(
     'SELECT id, email, name, password_hash, avatar_updated_at FROM users WHERE email = $1',
     [email],
   );
-  if (!row || !(await verifyPassword(password, row.password_hash))) throw new HttpError(401, 'Incorrect email or password');
+  if (typeof req.body?.code === 'string') {
+    // An unknown address gets the same answer as a used-up code.
+    if (!row) throw new HttpError(400, CODE_GONE);
+    await consumeCode('login_codes', row.id, req.body.code.trim());
+  } else {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!row || !(await verifyPassword(password, row.password_hash))) throw new HttpError(401, 'Incorrect email or password');
+  }
   await createSession(req, res, row.id);
   res.json({ user: { id: row.id, email: row.email, name: row.name, photo: photoVersion(row.avatar_updated_at) } });
+});
+
+/**
+ * Emails a one-time code for signing in without the password, for when it is forgotten. Like the reset form, it
+ * answers the same whether or not the account exists. Without email set up, the code goes to the server log.
+ */
+authRouter.post('/auth/login/code', async (req, res) => {
+  rateLimit(`login-code:${req.ip}`, 20, 60 * 60 * 1000);
+  const email = normalizeEmail(req.body?.email);
+  rateLimit(`login-code:${email}`, 5, 60 * 60 * 1000);
+  const user = await db.one<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
+  if (user) {
+    const code = newCode();
+    await db.query(
+      `INSERT INTO login_codes (user_id, code_hash, expires_at) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id) DO UPDATE SET code_hash = EXCLUDED.code_hash, attempts = 0, expires_at = EXCLUDED.expires_at, created_at = now()`,
+      [user.id, sha256(code), new Date(Date.now() + CODE_MINUTES * 60 * 1000)],
+    );
+    // Not awaited: how long the reply takes must not reveal whether an email went out.
+    if (mailEnabled()) void trySendMail(loginCodeMail(email, code, CODE_MINUTES));
+    else console.log(`[auth] Sign-in code for ${email}: ${code}, valid for ${CODE_MINUTES} minutes (email is not set up on this server)`);
+  }
+  res.json({ ok: true, mail: mailEnabled() });
 });
 
 /**

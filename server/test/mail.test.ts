@@ -82,3 +82,33 @@ describe('password reset', () => {
     expect(outbox.length).toBe(before);
   });
 });
+
+describe('signing in with an emailed code', () => {
+  async function emailedCode(client: ApiClient, email: string) {
+    expect((await client.post('/api/auth/login/code', { email })).data).toEqual({ ok: true, mail: true });
+    const code = () => lastMailTo(email)?.subject.match(/^(\d{6}) is your Galley sign-in code$/)?.[1];
+    await vi.waitFor(() => expect(code()).toBeDefined());
+    return { code: code()!, wrong: code() === '000000' ? '111111' : '000000' };
+  }
+
+  it('signs in without the password, once per code', async () => {
+    const browser = new ApiClient(server.base);
+    const { code, wrong } = await emailedCode(browser, 'owner@example.com');
+    expect((await browser.post('/api/auth/login', { email: 'owner@example.com', code: wrong })).status).toBe(400);
+    expect((await browser.post('/api/auth/login', { email: 'owner@example.com', code })).status).toBe(200);
+    expect((await browser.get('/api/auth/me')).data.user?.email).toBe('owner@example.com');
+    expect((await new ApiClient(server.base).post('/api/auth/login', { email: 'owner@example.com', code })).status).toBe(400);
+  });
+
+  it('gives up on a code after a few wrong tries, and tells nothing about unknown addresses', async () => {
+    const browser = new ApiClient(server.base);
+    const { code, wrong } = await emailedCode(browser, 'bob@example.com');
+    for (let attempt = 0; attempt < 5; attempt++) await browser.post('/api/auth/login', { email: 'bob@example.com', code: wrong });
+    expect((await browser.post('/api/auth/login', { email: 'bob@example.com', code })).status).toBe(400);
+
+    const before = outbox.length;
+    expect((await browser.post('/api/auth/login/code', { email: 'nobody@example.com' })).data).toEqual({ ok: true, mail: true });
+    expect((await browser.post('/api/auth/login', { email: 'nobody@example.com', code: '123456' })).status).toBe(400);
+    expect(outbox.length).toBe(before);
+  });
+});

@@ -103,11 +103,30 @@ export function shareMail(options: {
 }
 
 export function signupCodeMail(to: string, code: string, minutes: number): Mail {
-  const before = `Your code to finish creating a Galley account for ${to} is:`;
-  const after = `It works for ${minutes} minutes. If you did not try to create an account, you can ignore this email.`;
+  return codeMail(
+    to,
+    `${code} is your Galley code`,
+    `Your code to finish creating a Galley account for ${to} is:`,
+    code,
+    `It works for ${minutes} minutes. If you did not try to create an account, you can ignore this email.`,
+  );
+}
+
+export function loginCodeMail(to: string, code: string, minutes: number): Mail {
+  return codeMail(
+    to,
+    `${code} is your Galley sign-in code`,
+    `Your code to sign in to Galley as ${to} is:`,
+    code,
+    `It works for ${minutes} minutes. If you did not ask for it, ignore this email: nobody can sign in as you without this code or your password.`,
+  );
+}
+
+/** A short email around a one-time code. The code is in the subject too, so it shows in notifications. */
+function codeMail(to: string, subject: string, before: string, code: string, after: string): Mail {
   return {
     to,
-    subject: `${code} is your Galley code`,
+    subject,
     text: [before, code, after].join('\n\n'),
     html: `<p>${escapeHtml(before)}</p>\n<p style="font-size:24px;font-weight:bold;letter-spacing:4px">${code}</p>\n<p>${escapeHtml(after)}</p>`,
   };
