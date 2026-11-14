@@ -42,7 +42,6 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   main_file TEXT NOT NULL DEFAULT 'main.tex',
   compiler TEXT NOT NULL DEFAULT 'pdflatex',
   ai_edit_mode TEXT NOT NULL DEFAULT 'review',
@@ -57,6 +56,18 @@ CREATE TABLE IF NOT EXISTS project_members (
   PRIMARY KEY (project_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS project_members_user_idx ON project_members(user_id);
+-- Owners are members with the role 'owner', so a project can have several. Projects made before that kept their
+-- one owner in projects.owner_id: move each over (joining when the project was made) and drop the column.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'projects' AND column_name = 'owner_id') THEN
+    INSERT INTO project_members (project_id, user_id, role, created_at)
+      SELECT id, owner_id, 'owner', created_at FROM projects
+      ON CONFLICT (project_id, user_id) DO UPDATE SET role = 'owner';
+    ALTER TABLE projects DROP COLUMN owner_id;
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS invites (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

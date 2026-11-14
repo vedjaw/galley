@@ -18,14 +18,14 @@ export const projectsRouter = express.Router();
 projectsRouter.get('/projects', async (req, res) => {
   const user = requireUser(req);
   const projects = await db.query(
-    `SELECT p.id, p.name, p.created_at, p.updated_at, o.name AS owner_name,
-            CASE WHEN p.owner_id = $1 THEN 'owner' ELSE m.role END AS role,
+    `SELECT p.id, p.name, p.created_at, p.updated_at, m.role,
+            (SELECT u.name FROM project_members x JOIN users u ON u.id = x.user_id
+             WHERE x.project_id = p.id AND x.role = 'owner' ORDER BY x.created_at LIMIT 1) AS owner_name,
+            (SELECT count(*)::int FROM project_members x WHERE x.project_id = p.id AND x.role = 'owner') AS owners,
             (SELECT count(*)::int FROM proposals x WHERE x.project_id = p.id AND x.status = 'pending') AS pending_changes,
-            (SELECT count(*)::int FROM project_members x WHERE x.project_id = p.id) + 1 AS people
+            (SELECT count(*)::int FROM project_members x WHERE x.project_id = p.id) AS people
      FROM projects p
-     JOIN users o ON o.id = p.owner_id
-     LEFT JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
-     WHERE p.owner_id = $1 OR m.user_id IS NOT NULL
+     JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
      ORDER BY p.updated_at DESC`,
     [user.id],
   );

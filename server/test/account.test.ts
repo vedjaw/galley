@@ -24,7 +24,7 @@ describe('deleting an account', () => {
     expect((await alice.post('/api/auth/me/delete', { password: 'correct horse battery' })).status).toBe(200);
     expect((await alice.get('/api/auth/me')).data.user).toBeNull();
     expect((await bob.get(`/api/projects/${alicesProject}`)).status).toBe(404);
-    expect((await bob.get(`/api/projects/${bobsProject}/members`)).data.members).toEqual([]);
+    expect((await bob.get(`/api/projects/${bobsProject}/members`)).data.members).toEqual([expect.objectContaining({ email: 'bob@example.com', role: 'owner' })]);
     expect((await new ApiClient(server.base).post('/api/auth/login', { email: 'alice@example.com', password: 'correct horse battery' })).status).toBe(401);
   }, 20_000);
 });

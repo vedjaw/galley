@@ -12,9 +12,34 @@ import { HttpError, newId, normalizeEmail, publicOrigin, randomToken } from '../
 
 export const membersRouter = express.Router();
 
-function memberRole(value: unknown): 'editor' | 'viewer' {
+/** The role someone is invited with. Nobody is invited as an owner: they join first, then an owner promotes them. */
+function inviteRole(value: unknown): 'editor' | 'viewer' {
+  if (value === 'owner') throw new HttpError(400, 'Invite them as an editor or viewer. Once they have joined, you can make them an owner.');
   if (value !== 'editor' && value !== 'viewer') throw new HttpError(400, 'Role must be "editor" or "viewer"');
   return value;
+}
+
+function memberRole(value: unknown): Role {
+  if (value !== 'owner' && value !== 'editor' && value !== 'viewer') throw new HttpError(400, 'Role must be "owner", "editor" or "viewer"');
+  return value;
+}
+
+/** Matches a membership unless it is its project's last owner ($1 is the project, $2 the member). */
+const NOT_LAST_OWNER = `(role <> 'owner' OR EXISTS (SELECT 1 FROM project_members o WHERE o.project_id = $1 AND o.user_id <> $2 AND o.role = 'owner'))`;
+
+/** Explains why a change to someone's membership matched nothing: they are not a member, or the last owner. */
+async function refuseChange(projectId: string, userId: string, lastOwner: string): Promise<never> {
+  const member = await db.one('SELECT 1 FROM project_members WHERE project_id = $1 AND user_id = $2', [projectId, userId]);
+  throw member ? new HttpError(400, lastOwner) : new HttpError(404, 'That person is not a member of this project');
+}
+
+/** Changes a member's role, but never takes away the project's last owner. */
+async function changeRole(projectId: string, userId: string, role: Role): Promise<void> {
+  const updated = await db.query(
+    `UPDATE project_members SET role = $3 WHERE project_id = $1 AND user_id = $2 AND ($3 = 'owner' OR ${NOT_LAST_OWNER}) RETURNING user_id`,
+    [projectId, userId, role],
+  );
+  if (!updated.length) await refuseChange(projectId, userId, 'A project needs at least one owner. Make someone else an owner first.');
 }
 
 function notifyMember(projectId: string, userId: string, role: Role | null) {
@@ -27,13 +52,9 @@ membersRouter.get('/projects/:projectId/members', async (req, res) => {
   const user = requireUser(req);
   const { project, role } = await requireProject(req.params.projectId, user, 'viewer');
   const withPhoto = <T extends { avatar_updated_at: Date | null }>({ avatar_updated_at, ...person }: T) => ({ ...person, photo: photoVersion(avatar_updated_at) });
-  const owner = await db.one<{ id: string; name: string; email: string; avatar_updated_at: Date | null }>(
-    'SELECT id, name, email, avatar_updated_at FROM users WHERE id = $1',
-    [project.owner_id],
-  );
   const members = await db.query<{ id: string; name: string; email: string; role: string; created_at: Date; avatar_updated_at: Date | null }>(
     `SELECT u.id, u.name, u.email, u.avatar_updated_at, m.role, m.created_at FROM project_members m JOIN users u ON u.id = m.user_id
-     WHERE m.project_id = $1 ORDER BY m.created_at`,
+     WHERE m.project_id = $1 ORDER BY m.role = 'owner' DESC, m.created_at`,
     [project.id],
   );
   const invites = role === 'owner'
@@ -43,30 +64,29 @@ membersRouter.get('/projects/:projectId/members', async (req, res) => {
         [project.id],
       )
     : [];
-  res.json({ owner: owner && withPhoto(owner), members: members.map(withPhoto), invites });
+  res.json({ members: members.map(withPhoto), invites });
 });
 
 /**
  * Invites someone by email. They answer it (accept or decline) from the link, which the owner copies or Galley
  * emails with `send: true`, or from their home page once signed in with that email. Someone who already has access
- * just gets the new role.
+ * just gets the new role, unless they are an owner: ownership changes only from the list of people.
  */
 membersRouter.post('/projects/:projectId/members', async (req, res) => {
   const user = requireUser(req);
   const { project } = await requireProject(req.params.projectId, user, 'owner');
   const email = normalizeEmail(req.body?.email);
-  const role = memberRole(req.body?.role);
+  const role = inviteRole(req.body?.role);
   const send = req.body?.send === true;
   if (send && !mailEnabled()) throw new HttpError(400, 'Email is not set up on this server. Copy the link instead.');
   const account = await db.one<{ id: string; name: string; email: string }>('SELECT id, name, email FROM users WHERE email = $1', [email]);
-  if (account?.id === project.owner_id) throw new HttpError(400, 'That person already owns this project');
-  if (account) {
-    const updated = await db.query('UPDATE project_members SET role = $3 WHERE project_id = $1 AND user_id = $2 RETURNING user_id', [project.id, account.id, role]);
-    if (updated.length) {
-      notifyMember(project.id, account.id, role);
-      res.json({ member: { ...account, role }, link: `${publicOrigin(req)}/project/${project.id}`, emailed: false, emailError: null });
-      return;
-    }
+  const current = account && (await db.one<{ role: Role }>('SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2', [project.id, account.id]));
+  if (current?.role === 'owner') throw new HttpError(400, `${account?.id === user.id ? 'You are' : 'That person is'} already an owner of this project`);
+  if (account && current) {
+    await db.query(`UPDATE project_members SET role = $3 WHERE project_id = $1 AND user_id = $2 AND role <> 'owner'`, [project.id, account.id, role]);
+    notifyMember(project.id, account.id, role);
+    res.json({ member: { ...account, role }, link: `${publicOrigin(req)}/project/${project.id}`, emailed: false, emailError: null });
+    return;
   }
   if (send) rateLimit(`mail:${user.id}`, 40, 60 * 60 * 1000);
   const invite = await db.one<Invite>(
@@ -95,17 +115,23 @@ membersRouter.post('/projects/:projectId/invites/:inviteId/send', async (req, re
   res.json({ ok: true });
 });
 
+/**
+ * Changes a member's role. Owners are equals: any of them can make a member an owner or change another owner's role
+ * or their own, as long as the project keeps an owner. With `transfer`, the caller hands the project over: the
+ * member becomes an owner and the caller an editor.
+ */
 membersRouter.patch('/projects/:projectId/members/:userId', async (req, res) => {
   const user = requireUser(req);
   const { project } = await requireProject(req.params.projectId, user, 'owner');
   const role = memberRole(req.body?.role);
-  const updated = await db.query('UPDATE project_members SET role = $3 WHERE project_id = $1 AND user_id = $2 RETURNING user_id', [
-    project.id,
-    req.params.userId,
-    role,
-  ]);
-  if (!updated.length) throw new HttpError(404, 'That person is not a member of this project');
+  const transfer = req.body?.transfer === true;
+  if (transfer && (role !== 'owner' || req.params.userId === user.id)) throw new HttpError(400, 'Ownership can only be transferred to another member');
+  await changeRole(project.id, req.params.userId, role);
   notifyMember(project.id, req.params.userId, role);
+  if (transfer) {
+    await changeRole(project.id, user.id, 'editor');
+    notifyMember(project.id, user.id, 'editor');
+  }
   res.json({ ok: true });
 });
 
@@ -113,9 +139,12 @@ membersRouter.delete('/projects/:projectId/members/:userId', async (req, res) =>
   const user = requireUser(req);
   const leaving = req.params.userId === user.id;
   const { project } = await requireProject(req.params.projectId, user, leaving ? 'viewer' : 'owner');
-  if (req.params.userId === project.owner_id) throw new HttpError(400, 'The owner cannot be removed from their own project');
-  const removed = await db.query('DELETE FROM project_members WHERE project_id = $1 AND user_id = $2 RETURNING user_id', [project.id, req.params.userId]);
-  if (!removed.length) throw new HttpError(404, 'That person is not a member of this project');
+  const removed = await db.query(`DELETE FROM project_members WHERE project_id = $1 AND user_id = $2 AND ${NOT_LAST_OWNER} RETURNING user_id`, [
+    project.id,
+    req.params.userId,
+  ]);
+  // Only an owner leaving can be the last one: whoever removes someone else is an owner too.
+  if (!removed.length) await refuseChange(project.id, req.params.userId, 'You are the only owner. Make someone else an owner before you leave, or delete the project.');
   notifyMember(project.id, req.params.userId, null);
   res.json({ ok: true });
 });
@@ -126,7 +155,7 @@ membersRouter.patch('/projects/:projectId/invites/:inviteId', async (req, res) =
   const updated = await db.query('UPDATE invites SET role = $3 WHERE project_id = $1 AND id = $2 RETURNING id', [
     project.id,
     req.params.inviteId,
-    memberRole(req.body?.role),
+    inviteRole(req.body?.role),
   ]);
   if (!updated.length) throw new HttpError(404, 'Invite not found');
   publish(project.id, 'members');

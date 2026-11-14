@@ -13,6 +13,13 @@ interface Template {
 
 const ROLE_BADGE = { owner: 'badge badge-accent', editor: 'badge', viewer: 'badge' } as const;
 
+/** "You", "Olivia", or "You and 2 others" when a project has several owners. */
+function ownerLabel(project: ProjectListItem): string {
+  const first = project.role === 'owner' ? 'You' : project.owner_name;
+  const others = project.owners - 1;
+  return others > 0 ? `${first} and ${others} other${others === 1 ? '' : 's'}` : first;
+}
+
 export function Dashboard() {
   const [projects, setProjects] = useState<ProjectListItem[] | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -129,7 +136,7 @@ export function Dashboard() {
                 <span>
                   <span className={ROLE_BADGE[project.role]}>{project.role}</span>
                 </span>
-                <span className="muted hide-narrow">{project.role === 'owner' ? 'You' : project.owner_name}</span>
+                <span className="muted hide-narrow">{ownerLabel(project)}</span>
                 <span className="muted hide-narrow">{timeAgo(project.updated_at)}</span>
               </Link>
             ))}

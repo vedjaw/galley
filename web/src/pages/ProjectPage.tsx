@@ -192,7 +192,13 @@ export function ProjectPage() {
         navigate('/');
       } else {
         void loadProject();
-        notify(data.role === 'viewer' ? 'You now have view-only access to this project' : 'You can now edit this project');
+        notify(
+          data.role === 'owner'
+            ? 'You are now an owner of this project'
+            : data.role === 'viewer'
+              ? 'You now have view-only access to this project'
+              : 'You can now edit this project',
+        );
       }
     });
     return () => source.close();

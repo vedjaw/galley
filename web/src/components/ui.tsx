@@ -1,5 +1,5 @@
 import { Check, Copy, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
@@ -8,16 +8,19 @@ import { ProfileMenu } from './ProfileMenu.tsx';
 
 export function Modal(props: { title: ReactNode; icon?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   const { onClose } = props;
+  const backdropRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      // Only the topmost dialog closes, so Escape in a confirmation leaves the dialog under it open.
+      const open = document.querySelectorAll('.modal-backdrop');
+      if (event.key === 'Escape' && open[open.length - 1] === backdropRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop" ref={backdropRef} onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <div className={`modal${props.wide ? ' modal-wide' : ''}`} role="dialog" aria-modal="true">
         <div className="modal-header">
           {props.icon}

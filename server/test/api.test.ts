@@ -66,7 +66,10 @@ describe('projects and permissions', () => {
     expect((await other.patch(`/api/projects/${projectId}`, { name: 'Hijacked' })).status).toBe(403);
 
     const members = await owner.get(`/api/projects/${projectId}/members`);
-    expect(members.data.members).toEqual([expect.objectContaining({ email: 'bob@example.com', role: 'editor' })]);
+    expect(members.data.members).toEqual([
+      expect.objectContaining({ email: 'owner@example.com', role: 'owner' }),
+      expect.objectContaining({ email: 'bob@example.com', role: 'editor' }),
+    ]);
 
     await owner.delete(`/api/projects/${projectId}/members/${bobId}`);
     expect((await other.get(`/api/projects/${projectId}`)).status).toBe(404);

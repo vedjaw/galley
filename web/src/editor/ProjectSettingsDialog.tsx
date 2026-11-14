@@ -90,7 +90,7 @@ export function ProjectSettingsDialog({ project, role, files, onClose, onDeleted
               </div>
             </label>
           ))}
-          {!isOwner && <span className="muted small">Only the owner can change this.</span>}
+          {!isOwner && <span className="muted small">Only an owner can change this.</span>}
         </div>
         {error && <p className="error-text">{error}</p>}
         <div className="row">

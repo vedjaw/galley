@@ -225,7 +225,8 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
   const { setUser } = useSession();
   const navigate = useNavigate();
   const notify = useToast();
-  const [owned, setOwned] = useState<string[] | null>(null);
+  // Projects only this account owns are deleted with it; co-owned ones stay with their other owners.
+  const [owned, setOwned] = useState<{ deleted: string[]; kept: string[] } | null>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -233,8 +234,12 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     api
       .get<{ projects: ProjectListItem[] }>('/projects')
-      .then(({ projects }) => setOwned(projects.filter((project) => project.role === 'owner').map((project) => project.name)))
-      .catch(() => setOwned([]));
+      .then(({ projects }) => {
+        const mine = projects.filter((project) => project.role === 'owner');
+        const names = (sole: boolean) => mine.filter((project) => (project.owners === 1) === sole).map((project) => project.name);
+        setOwned({ deleted: names(true), kept: names(false) });
+      })
+      .catch(() => setOwned({ deleted: [], kept: [] }));
   }, []);
 
   async function submit(event: FormEvent) {
@@ -257,15 +262,18 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
       <form onSubmit={submit}>
         <p style={{ marginTop: 0 }}>This can’t be undone. Along with your account, Galley deletes:</p>
         <ul className="small" style={{ paddingLeft: 18 }}>
-          {owned && owned.length > 0 && (
+          {owned && owned.deleted.length > 0 && (
             <li>
-              The {owned.length === 1 ? 'project' : `${owned.length} projects`} you own ({owned.join(', ')}) with all their files. Everyone you
-              shared {owned.length === 1 ? 'it' : 'them'} with loses {owned.length === 1 ? 'it' : 'them'} too.
+              The {owned.deleted.length === 1 ? 'project' : `${owned.deleted.length} projects`} only you own ({owned.deleted.join(', ')}) with all their
+              files. Everyone you shared {owned.deleted.length === 1 ? 'it' : 'them'} with loses {owned.deleted.length === 1 ? 'it' : 'them'} too.
             </li>
           )}
           <li>Your comments, and suggestions made through your account, in other people’s projects.</li>
         </ul>
-        <p className="muted small">Projects other people shared with you stay with them.</p>
+        <p className="muted small">
+          {owned && owned.kept.length > 0 && `Projects you own with others (${owned.kept.join(', ')}) stay with the other owners. `}
+          Projects other people shared with you stay with them.
+        </p>
         <label className="field">
           <span>Your password</span>
           <input className="input" type="password" autoComplete="current-password" required autoFocus value={password} onChange={(event) => setPassword(event.target.value)} />

@@ -8,7 +8,6 @@ export type AiEditMode = 'review' | 'direct';
 export interface Project {
   id: string;
   name: string;
-  owner_id: string;
   main_file: string;
   compiler: Compiler;
   ai_edit_mode: AiEditMode;
@@ -108,13 +107,13 @@ export async function createProject(
   settings: { mainFile?: string; compiler?: Compiler } = {},
 ): Promise<Project> {
   const id = newId();
-  await db.query('INSERT INTO projects (id, name, owner_id, main_file, compiler) VALUES ($1, $2, $3, $4, $5)', [
+  await db.query('INSERT INTO projects (id, name, main_file, compiler) VALUES ($1, $2, $3, $4)', [
     id,
     name,
-    ownerId,
     settings.mainFile ?? 'main.tex',
     settings.compiler ?? 'pdflatex',
   ]);
+  await db.query(`INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, 'owner')`, [id, ownerId]);
   for (const file of files) {
     if (typeof file.content === 'string') await insertTextFile(id, file.path, file.content);
     else await insertBinaryFile(id, file.path, file.content);

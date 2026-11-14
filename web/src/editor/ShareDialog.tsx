@@ -1,4 +1,4 @@
-import { Link2, Mail, Send, Trash2, UserPlus, Users } from 'lucide-react';
+import { Crown, Link2, Mail, Send, Trash2, UserPlus, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, errorMessage } from '../api.ts';
@@ -18,10 +18,12 @@ interface Props {
 }
 
 interface Members {
-  owner: Member;
+  /** Everyone with access, owners first. */
   members: Member[];
   invites: Invite[];
 }
+
+const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', editor: 'Can edit', viewer: 'Can view' };
 
 /** What the owner can pass on after adding someone: the link, and whether Galley emailed it. */
 interface Shared {
@@ -47,6 +49,10 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
   const isOwner = role === 'owner';
   const { mail } = useSession();
   const [shared, setShared] = useState<Shared | null>(null);
+  /** The member being made an owner, and whether the person asking hands the project over to them. */
+  const [promoting, setPromoting] = useState<Member | null>(null);
+  const [transfer, setTransfer] = useState(false);
+  const owners = data?.members.filter((member) => member.role === 'owner').length ?? 0;
 
   const load = useCallback(() => api.get<Members>(`/projects/${projectId}/members`).then(setData), [projectId]);
   useEffect(() => {
@@ -62,6 +68,32 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
     } catch (err) {
       setError(errorMessage(err));
     }
+  }
+
+  /** Making someone an owner goes through a dialog; taking owner rights away is confirmed first. */
+  function changeRole(member: Member, next: Role) {
+    if (next === 'owner') {
+      setTransfer(false);
+      setPromoting(member);
+      return;
+    }
+    const me = member.id === user.id;
+    if (member.role === 'owner') {
+      const question = me
+        ? 'Stop being an owner of this project? Only another owner can make you one again.'
+        : `Remove ${member.name} as an owner? They keep access as ${next === 'editor' ? 'an editor' : 'a viewer'}.`;
+      if (!confirm(question)) return;
+    }
+    // Your own change is announced by the project page, which hears about it too.
+    void run(() => api.patch(`/projects/${projectId}/members/${member.id}`, { role: next }), me ? undefined : `${member.name} can now ${next === 'editor' ? 'edit' : 'only view'}`);
+  }
+
+  function makeOwner(member: Member, handOver: boolean) {
+    setPromoting(null);
+    void run(
+      () => api.patch(`/projects/${projectId}/members/${member.id}`, { role: 'owner', transfer: handOver }),
+      handOver ? `${member.name} now owns this project, and you can still edit it` : `${member.name} is now an owner`,
+    );
   }
 
   /** Gives the person access (or an invite), then emails them the link or copies it for the owner to send. */
@@ -143,8 +175,8 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
           </div>
           <p className="muted small" style={{ margin: '6px 0 0' }}>
             {mail
-              ? 'Email invite sends them a link; Copy link gives you one to send yourself. They accept from the link, or from their Galley home page once signed in with that email.'
-              : 'They accept from the link you send them, or from their Galley home page once signed in with that email. Email isn’t set up on this server.'}
+              ? 'Email invite sends them a link; Copy link gives you one to send yourself. They accept from the link, or from their Galley home page once signed in with that email. Once they have joined, you can make them an owner.'
+              : 'They accept from the link you send them, or from their Galley home page once signed in with that email. Once they have joined, you can make them an owner. Email isn’t set up on this server.'}
           </p>
           {shared && (
             <div className="notice small" style={{ marginTop: 8, display: 'block' }}>
@@ -171,16 +203,6 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
       {data && (
         <>
           <div className="section-title">People with access</div>
-          <div className="member-row">
-            <Avatar id={data.owner.id} name={data.owner.name} photo={data.owner.photo} size={30} />
-            <div className="who">
-              <div>
-                {data.owner.name} {data.owner.id === user.id && <span className="faint">(you)</span>}
-              </div>
-              <div className="muted small">{data.owner.email}</div>
-            </div>
-            <span className="badge badge-accent">Owner</span>
-          </div>
           {data.members.map((member) => (
             <div className="member-row" key={member.id}>
               <Avatar id={member.id} name={member.name} photo={member.photo} size={30} />
@@ -190,20 +212,25 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
                 </div>
                 <div className="muted small">{member.email}</div>
               </div>
-              {isOwner ? (
-                <>
-                  {roleSelect(member.role, (next) => run(() => api.patch(`/projects/${projectId}/members/${member.id}`, { role: next }), `${member.name} can now ${next === 'editor' ? 'edit' : 'only view'}`), `Role for ${member.name}`)}
-                  <button
-                    className="icon-btn"
-                    title={`Remove ${member.name}`}
-                    aria-label={`Remove ${member.name}`}
-                    onClick={() => confirm(`Remove ${member.name} from this project?`) && run(() => api.delete(`/projects/${projectId}/members/${member.id}`), `${member.name} was removed`)}
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </>
+              {/* Owners change anyone's role, their own too, as long as the project keeps an owner. */}
+              {isOwner && !(member.role === 'owner' && owners === 1) ? (
+                <select className="select" value={member.role} aria-label={`Role for ${member.name}`} onChange={(event) => changeRole(member, event.target.value as Role)}>
+                  <option value="owner">Owner</option>
+                  <option value="editor">Can edit</option>
+                  <option value="viewer">Can view</option>
+                </select>
               ) : (
-                <span className="badge">{member.role === 'editor' ? 'Can edit' : 'Can view'}</span>
+                <span className={member.role === 'owner' ? 'badge badge-accent' : 'badge'}>{ROLE_LABEL[member.role]}</span>
+              )}
+              {isOwner && member.id !== user.id && (
+                <button
+                  className="icon-btn"
+                  title={`Remove ${member.name}`}
+                  aria-label={`Remove ${member.name}`}
+                  onClick={() => confirm(`Remove ${member.name} from this project?`) && run(() => api.delete(`/projects/${projectId}/members/${member.id}`), `${member.name} was removed`)}
+                >
+                  <Trash2 size={15} />
+                </button>
               )}
             </div>
           ))}
@@ -243,9 +270,9 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
               ))}
             </>
           )}
-          {!isOwner && (
+          {(!isOwner || owners > 1) && (
             <div className="row" style={{ marginTop: 16 }}>
-              <span className="muted small spacer">Only the owner can change who has access.</span>
+              <span className="muted small spacer">{isOwner ? 'The other owners keep the project if you leave.' : 'Only owners can change who has access.'}</span>
               <button
                 className="btn btn-small"
                 onClick={async () => {
@@ -259,6 +286,28 @@ export function ShareDialog({ projectId, projectName, role, version, onClose, on
             </div>
           )}
         </>
+      )}
+      {promoting && (
+        <Modal title={`Make ${promoting.name} an owner?`} icon={<Crown size={18} />} onClose={() => setPromoting(null)}>
+          <p style={{ marginTop: 0 }}>Owners can invite and remove people, change anyone’s role, rename the project and delete it.</p>
+          {[false, true].map((handOver) => (
+            <label key={String(handOver)} className={`radio-card${transfer === handOver ? ' selected' : ''}`}>
+              <input type="radio" name="ownership" checked={transfer === handOver} onChange={() => setTransfer(handOver)} />
+              <div>
+                <div style={{ fontWeight: 600 }}>{handOver ? 'Transfer ownership' : 'Add as a co-owner'}</div>
+                <div className="muted small">{handOver ? `${promoting.name} becomes an owner and you become an editor.` : 'You both stay owners.'}</div>
+              </div>
+            </label>
+          ))}
+          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+            <button className="btn" onClick={() => setPromoting(null)}>
+              Cancel
+            </button>
+            <button className="btn btn-primary" onClick={() => makeOwner(promoting, transfer)}>
+              {transfer ? 'Transfer ownership' : 'Make owner'}
+            </button>
+          </div>
+        </Modal>
       )}
     </Modal>
   );

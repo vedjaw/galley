@@ -287,7 +287,7 @@ export async function setResolved(project: Project, role: Role, threadId: string
 
 export async function deleteThread(project: Project, role: Role, threadId: string, user: User): Promise<void> {
   const thread = await findThread(project.id, threadId);
-  if (role !== 'owner' && thread.created_by !== user.id) throw new HttpError(403, 'Only the project owner and the person who started this thread can delete it');
+  if (role !== 'owner' && thread.created_by !== user.id) throw new HttpError(403, 'Only a project owner and the person who started this thread can delete it');
   await db.query('DELETE FROM comment_threads WHERE id = $1', [thread.id]);
   publish(project.id, 'comments', { threadId: thread.id });
 }
@@ -296,7 +296,7 @@ export async function deleteReply(project: Project, role: Role, threadId: string
   const thread = await findThread(project.id, threadId);
   const comment = await db.one<CommentRow>('SELECT * FROM comments WHERE id = $1 AND thread_id = $2', [commentId, thread.id]);
   if (!comment) throw new HttpError(404, 'Comment not found');
-  if (role !== 'owner' && comment.author_id !== user.id) throw new HttpError(403, 'Only the project owner and its author can delete a comment');
+  if (role !== 'owner' && comment.author_id !== user.id) throw new HttpError(403, 'Only a project owner and its author can delete a comment');
   const first = await db.one<{ id: string }>('SELECT id FROM comments WHERE thread_id = $1 ORDER BY created_at, id LIMIT 1', [thread.id]);
   if (first?.id === comment.id) throw new HttpError(400, 'This comment started the thread. Delete the thread instead.');
   await db.query('DELETE FROM comments WHERE id = $1', [comment.id]);

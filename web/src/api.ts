@@ -12,7 +12,6 @@ export interface User {
 export interface Project {
   id: string;
   name: string;
-  owner_id: string;
   main_file: string;
   compiler: Compiler;
   ai_edit_mode: 'review' | 'direct';
@@ -24,7 +23,9 @@ export interface ProjectListItem {
   id: string;
   name: string;
   role: Role;
+  /** The first owner, and how many owners the project has. */
   owner_name: string;
+  owners: number;
   pending_changes: number;
   people: number;
   updated_at: string;

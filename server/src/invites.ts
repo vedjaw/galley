@@ -31,17 +31,15 @@ export async function declineInvite(invite: Invite): Promise<void> {
   publish(invite.project_id, 'members');
 }
 
-/** Grants the invite's role (or none, for the owner) and consumes the invite. */
+/** Grants the invite's role and consumes the invite. An owner who answers an old invite stays an owner. */
 export async function acceptInvite(invite: Invite, user: User): Promise<void> {
-  const project = await db.one<{ owner_id: string }>('SELECT owner_id FROM projects WHERE id = $1', [invite.project_id]);
-  if (project && project.owner_id !== user.id) {
-    await db.query(
-      `INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, $3)
-       ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role`,
-      [invite.project_id, user.id, invite.role],
-    );
-    applyAccessChange(invite.project_id, user.id, invite.role);
-  }
+  const joined = await db.query(
+    `INSERT INTO project_members (project_id, user_id, role) VALUES ($1, $2, $3)
+     ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role WHERE project_members.role <> 'owner'
+     RETURNING user_id`,
+    [invite.project_id, user.id, invite.role],
+  );
+  if (joined.length) applyAccessChange(invite.project_id, user.id, invite.role);
   await db.query('DELETE FROM invites WHERE id = $1', [invite.id]);
   publish(invite.project_id, 'members');
 }

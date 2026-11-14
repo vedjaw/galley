@@ -95,8 +95,8 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
     const direct = await getProjectAccess(ref.trim(), user.id);
     if (direct) return direct;
     const matches = await db.query<{ id: string }>(
-      `SELECT p.id FROM projects p LEFT JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
-       WHERE (p.owner_id = $1 OR m.user_id IS NOT NULL) AND lower(p.name) = lower($2)`,
+      `SELECT p.id FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
+       WHERE lower(p.name) = lower($2)`,
       [user.id, ref.trim()],
     );
     if (matches.length === 1) return (await getProjectAccess(matches[0].id, user.id))!;
@@ -137,10 +137,10 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
     () =>
       run(async () => {
         const rows = await db.query<Project & { role: Role; mine: number }>(
-          `SELECT p.*, CASE WHEN p.owner_id = $1 THEN 'owner' ELSE m.role END AS role,
+          `SELECT p.*, m.role,
                   (SELECT count(*)::int FROM proposals x WHERE x.project_id = p.id AND x.author_id = $1 AND x.status = 'pending') AS mine
-           FROM projects p LEFT JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
-           WHERE p.owner_id = $1 OR m.user_id IS NOT NULL ORDER BY p.updated_at DESC`,
+           FROM projects p JOIN project_members m ON m.project_id = p.id AND m.user_id = $1
+           ORDER BY p.updated_at DESC`,
           [user.id],
         );
         if (!rows.length) return `You have no projects yet. Create one at ${baseUrl}`;
@@ -425,7 +425,7 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
              JOIN projects pr ON pr.id = p.project_id
              LEFT JOIN users r ON r.id = p.reviewer_id
              WHERE p.author_id = $1
-               AND (pr.owner_id = $1 OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = pr.id AND m.user_id = $1))
+               AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = pr.id AND m.user_id = $1)
                AND (p.status = 'pending' OR p.resolved_at > now() - interval '7 days')
                AND ($2::text IS NULL OR p.project_id = $2) AND ($3::text IS NULL OR p.id = $3)
              ORDER BY p.updated_at DESC LIMIT 25`,

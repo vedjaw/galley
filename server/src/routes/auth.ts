@@ -220,17 +220,26 @@ authRouter.get('/users/:userId/photo', async (req, res) => {
 });
 
 /**
- * Deletes the signed-in account after checking its password. Projects it owns go with it (collaborators lose
- * them), and so do its comments and suggestions in other projects; open editors are disconnected.
+ * Deletes the signed-in account after checking its password. Projects only it owns go with it (collaborators lose
+ * them), co-owned ones stay with their other owners, and its comments and suggestions in other projects go too;
+ * open editors are disconnected.
  */
 authRouter.post('/auth/me/delete', async (req, res) => {
   const user = requireUser(req);
   rateLimit(`delete:${user.id}`, 5, 15 * 60 * 1000);
   const row = await db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [user.id]);
   if (!row || !(await verifyPassword(String(req.body?.password ?? ''), row.password_hash))) throw new HttpError(400, 'That password is incorrect');
-  const owned = await db.query<{ id: string }>('SELECT id FROM projects WHERE owner_id = $1', [user.id]);
-  const ownedFiles = owned.length ? await db.query<{ id: string }>('SELECT id FROM files WHERE project_id = ANY($1)', [owned.map((project) => project.id)]) : [];
-  const memberships = await db.query<{ project_id: string }>('SELECT project_id FROM project_members WHERE user_id = $1', [user.id]);
+  const owned = await db.query<{ id: string }>(
+    `SELECT project_id AS id FROM project_members m WHERE user_id = $1 AND role = 'owner'
+       AND NOT EXISTS (SELECT 1 FROM project_members o WHERE o.project_id = m.project_id AND o.user_id <> $1 AND o.role = 'owner')`,
+    [user.id],
+  );
+  const ownedIds = owned.map((project) => project.id);
+  const ownedFiles = owned.length ? await db.query<{ id: string }>('SELECT id FROM files WHERE project_id = ANY($1)', [ownedIds]) : [];
+  const memberships = (await db.query<{ project_id: string }>('SELECT project_id FROM project_members WHERE user_id = $1', [user.id])).filter(
+    ({ project_id }) => !ownedIds.includes(project_id),
+  );
+  if (owned.length) await db.query('DELETE FROM projects WHERE id = ANY($1)', [ownedIds]);
   await db.query('DELETE FROM users WHERE id = $1', [user.id]);
   for (const file of ownedFiles) closeFileConnections(file.id);
   for (const project of owned) {
