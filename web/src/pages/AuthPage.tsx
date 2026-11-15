@@ -84,10 +84,10 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
         {!enteringCode && (
           <p className="muted">
             {mode === 'login'
-              ? 'Collaborative LaTeX, with Claude Code edits you approve.'
+              ? 'Collaborative LaTeX, with AI edits you approve.'
               : invite
                 ? 'You were invited to a project. Create an account with the email address the invitation was sent to.'
-                : 'Write LaTeX together and let Claude Code propose edits you approve.'}
+                : 'Write LaTeX together and let AI assistants propose edits you approve.'}
           </p>
         )}
         {mode === 'signup' && registration === 'invite' && !invite && (

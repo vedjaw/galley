@@ -77,7 +77,7 @@ export function CommentsPanel(props: Props) {
             <MessageSquare size={26} />
             <div>No {resolvedCount ? 'open ' : ''}comments.</div>
             <div className="small">
-              Write one above about the whole project, or select text in the editor and click Comment (⌘⌥M, or Ctrl+Alt+M). Claude Code can comment too.
+              Write one above about the whole project, or select text in the editor and click Comment (⌘⌥M, or Ctrl+Alt+M). AI assistants can comment too.
             </div>
           </div>
         )}

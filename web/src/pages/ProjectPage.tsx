@@ -194,7 +194,7 @@ export function ProjectPage() {
     on('activity', (data) => data.message && notify(data.message));
     on('proposals', (data) => {
       void loadProposals();
-      // Your own browser suggestions need no toast; Claude's do, even though it acts as you.
+      // Your own browser suggestions need no toast; an assistant's do, even though it acts as you.
       if (data.message && !(data.by === user.id && data.viaMcp === false)) {
         notify(data.message, {
           action: data.proposalId ? { label: 'Review', run: () => setReviewId(data.proposalId) } : undefined,
@@ -203,7 +203,7 @@ export function ProjectPage() {
     });
     on('comments', (data) => {
       void loadComments();
-      // Your own browser comments need no toast; Claude's do, even though it acts as you.
+      // Your own browser comments need no toast; an assistant's do, even though it acts as you.
       if (data.message && (data.viaMcp || data.by !== user.id)) {
         notify(data.message, { action: data.threadId ? { label: 'Show', run: () => showThreadRef.current(data.threadId) } : undefined });
       }
@@ -365,7 +365,7 @@ export function ProjectPage() {
   }
 
   async function quickReject(proposal: Proposal) {
-    const note = prompt('Reject this suggestion? You can leave a note for Claude (optional):', '');
+    const note = prompt('Reject this suggestion? You can leave a note for its author (optional):', '');
     if (note === null) return;
     try {
       await api.post(`/projects/${projectId}/proposals/${proposal.id}/reject`, { note });

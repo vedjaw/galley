@@ -123,7 +123,7 @@ export function ReviewDialog({ projectId, proposalId, canReview, onClose, onReso
           <input
             className="input"
             autoFocus
-            placeholder="Optional note for Claude, e.g. “keep the original wording”"
+            placeholder="Optional note for the author, e.g. “keep the original wording”"
             value={note}
             onChange={(event) => setNote(event.target.value)}
             onKeyDown={(event) => event.key === 'Enter' && reject()}

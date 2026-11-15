@@ -106,7 +106,7 @@ export function FileTree(props: Props) {
             >
               <FileIcon path={file.path} />
               <span className="label">{name}</span>
-              {props.pendingPaths.has(file.path) && <span className="pending-dot" title="Has a suggested change from Claude" />}
+              {props.pendingPaths.has(file.path) && <span className="pending-dot" title="Has a suggested change" />}
               {isMain && <Star size={12} fill="currentColor" className="tree-icon" aria-label="Main file" />}
               {props.canEdit && (
                 <span className="row-actions" onClick={(event) => event.stopPropagation()}>

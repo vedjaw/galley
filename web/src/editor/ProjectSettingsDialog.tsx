@@ -70,7 +70,7 @@ export function ProjectSettingsDialog({ project, role, files, onClose, onDeleted
           </label>
         </div>
         <div className="field">
-          <span>Edits from Claude Code (MCP)</span>
+          <span>Edits from AI assistants (MCP)</span>
           {(['review', 'direct'] as const).map((mode) => (
             <label key={mode} className={`radio-card${form.ai_edit_mode === mode ? ' selected' : ''}`}>
               <input
@@ -85,7 +85,7 @@ export function ProjectSettingsDialog({ project, role, files, onClose, onDeleted
                 <div className="muted small">
                   {mode === 'review'
                     ? 'Each change shows up here as a suggestion. Editors accept or reject it, hunk by hunk.'
-                    : 'Changes land in the document right away. Approve them in Claude Code’s own permission prompt instead.'}
+                    : 'Changes land in the document right away. Approve them in the assistant’s own permission prompt instead.'}
                 </div>
               </div>
             </label>

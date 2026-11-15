@@ -21,7 +21,7 @@ const INSTRUCTIONS = `Galley hosts LaTeX projects that people edit together in a
 
 Typical workflow:
 1. list_projects, then list_files / read_file / search to understand the project.
-2. Change files with edit_file (exact string replacement, like your local Edit tool), write_file (create or replace a whole file) or delete_file. Always read a file before editing it.
+2. Change files with edit_file (replace an exact string, which must match the file exactly once unless replace_all is set), write_file (create or replace a whole file) or delete_file. Always read a file before editing it.
 3. Run compile and fix any errors it reports.
 4. In projects whose AI edits are "held for review", each change becomes a suggestion that a person accepts or rejects in Galley. Your later edits to the same file join the same pending suggestion, and read_file, search and compile already include your pending suggestions. Share the review link with the user and call get_review_status (optionally with wait_seconds) to learn the outcome.
 5. People leave comments on passages of the text. Read them with list_comments, answer with reply_to_comment, and call resolve_comment once you have addressed one. add_comment attaches your own comment to an exact passage without changing the file.

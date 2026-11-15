@@ -9,8 +9,8 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://${GALLEY_DOMAIN:?Set GALLEY_DOMAIN in .env}
-      # Only the first account and people with invite links can sign up.
-      REGISTRATION: invite
+      # "open" lets anyone sign up (each account proves its email with a code); "invite" allows only invited people.
+      REGISTRATION: ${REGISTRATION:-open}
       COMPILE_CONCURRENCY: "2"
       # Optional email for share invites and password resets; see .env.example.
       SMTP_HOST: ${SMTP_HOST:-}

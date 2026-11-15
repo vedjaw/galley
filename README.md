@@ -1,6 +1,6 @@
 # Galley
 
-A collaborative LaTeX editor with a built-in **MCP server**, so Claude Code can edit your documents directly. You stay in control: each change Claude makes arrives as a suggestion that you accept or reject, hunk by hunk, inside the editor. Claude never has to operate a browser.
+A collaborative LaTeX editor with a built-in **MCP server**, so AI assistants such as Claude Code, Gemini CLI or OpenAI's Codex can edit your documents directly. You stay in control: each change an assistant makes arrives as a suggestion that you accept or reject, hunk by hunk, inside the editor. No assistant has to operate a browser.
 
 ```
 Claude Code ──MCP (edit_file, compile, …)──▶ Galley ──live suggestion──▶ your editor
@@ -28,16 +28,27 @@ npm run dev
 
 Open <http://localhost:3000> and create an account. The first account is always allowed. Then create a project. Data is stored in `./data` in an embedded Postgres (PGlite); set `DATA_DIR` in a `.env` file to keep it elsewhere (for example outside a cloud-synced folder), or `DATABASE_URL` to use a real Postgres instead.
 
-## Connecting Claude Code
+## Connecting an AI assistant
 
-1. In Galley, open **Settings → Connect Claude Code** and create a token. It acts as you, so Claude gets your role in each project, and viewer access stays read-only.
-2. Register the server once, so it is available in every Claude Code session:
+Galley's MCP server works with any client that speaks MCP over HTTP and can send an `Authorization: Bearer` header. **Settings → Connect an AI assistant** shows the setup for Claude Code, Gemini CLI, Codex, Cursor and VS Code.
+
+1. In Galley, open **Settings → Connect an AI assistant** and create a token. It acts as you, so the assistant gets your role in each project, and viewer access stays read-only.
+2. Register the server once. For Claude Code or Gemini CLI, run one of these:
 
    ```bash
    claude mcp add --transport http --scope user galley http://localhost:3000/mcp --header "Authorization: Bearer <your-token>"
+   gemini mcp add --scope user --transport http --header "Authorization: Bearer <your-token>" galley http://localhost:3000/mcp
    ```
 
-3. Ask Claude Code, from any directory, things like *"In my Galley project Thesis, tighten the abstract and fix the compile errors."*
+   For Codex, add this to `~/.codex/config.toml`, and export `GALLEY_TOKEN=<your-token>` in your shell profile:
+
+   ```toml
+   [mcp_servers.galley]
+   url = "http://localhost:3000/mcp"
+   bearer_token_env_var = "GALLEY_TOKEN"
+   ```
+
+3. Ask the assistant, from any directory, things like *"In my Galley project Thesis, tighten the abstract and fix the compile errors."*
 
 What happens next:
 
@@ -93,7 +104,7 @@ The server enforces every rule: REST routes, the MCP tools and the collaboration
 - **Compiles.** latexmk runs with `-norc` (project `latexmkrc` files are rejected, since latexmk would execute them as Perl). TeX runs with restricted shell escape (TeX Live's allow-list), a clean environment with none of the server's variables, and a timeout, in a fresh directory per run.
 - **Read isolation.** TeX can read any file its OS user can read; TeX Live 2026 made `openin_any` a no-op. The **Docker image** runs each compile as a throwaway uid, and keeps the app, the database and other projects unreadable to it. Running from source (`npm run dev` / `npm start`) runs TeX as your own user, so only collaborate with people you trust that way; the server prints a reminder at startup.
 - **Accounts.** Passwords use scrypt. Sessions are HttpOnly SameSite cookies. API tokens are stored only as SHA-256 hashes. Writes require an `X-Requested-With` header against CSRF. Uploaded files are served with `Content-Security-Policy: sandbox`, and logins are rate limited.
-- **Registration.** Set `REGISTRATION=invite` on any internet-facing server. Email addresses are not verified, because the app sends no email.
+- **Registration.** Anyone can sign up by default, and each new account proves its email address with an emailed code (without SMTP, the code goes to the server log). Set `REGISTRATION=invite` to let only people invited to a project sign up.
 
 ## Configuration
 

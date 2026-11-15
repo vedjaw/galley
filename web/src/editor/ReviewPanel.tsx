@@ -49,7 +49,7 @@ export function ReviewPanel({ pending, history, canReview, onOpen, onQuickAccept
           <div className="empty-state" style={{ padding: '32px 8px' }}>
             <Sparkles size={26} />
             <div>No suggestions waiting.</div>
-            <div className="small">Edits Claude Code makes through Galley’s MCP server appear here for review.</div>
+            <div className="small">Changes people suggest, and edits AI assistants make through Galley’s MCP server, appear here for review.</div>
           </div>
         )}
         {pending.map((proposal) => {

@@ -145,8 +145,8 @@ export function Dashboard() {
         <div className="notice notice-ai" style={{ marginTop: 20 }}>
           <Sparkles size={18} style={{ flexShrink: 0, color: 'var(--ai)' }} />
           <div>
-            <strong>Let Claude Code edit your projects.</strong> Connect any Claude Code session to Galley over MCP; its edits arrive as
-            suggestions you accept or reject here. <Link to="/settings">Set it up in Settings</Link>.
+            <strong>Let AI assistants edit your projects.</strong> Connect Claude Code, Gemini CLI, Codex or any other MCP client to Galley;
+            their edits arrive as suggestions you accept or reject here. <Link to="/settings">Set it up in Settings</Link>.
           </div>
         </div>
       </main>
