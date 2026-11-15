@@ -947,6 +947,17 @@ h3 {
   background: var(--surface-3);
 }
 
+/* The PDF in a tab of its own. */
+.pdf-standalone {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.pdf-standalone > .notice {
+  margin: 8px;
+}
+
 .pdf-scroll {
   position: relative;
   flex: 1;

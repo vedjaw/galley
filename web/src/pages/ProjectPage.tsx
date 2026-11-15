@@ -21,6 +21,8 @@ import { ReviewDialog } from '../editor/ReviewDialog.tsx';
 import { authorLabel, ReviewPanel } from '../editor/ReviewPanel.tsx';
 import { ShareDialog } from '../editor/ShareDialog.tsx';
 import { SuggestEditor } from '../editor/SuggestEditor.tsx';
+import { pdfChannelName } from './PdfPage.tsx';
+import type { PdfMessage } from './PdfPage.tsx';
 import { useUser } from '../session.tsx';
 import { useToast } from '../toasts.tsx';
 
@@ -165,6 +167,23 @@ export function ProjectPage() {
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);
 
+  // The PDF in its own tab (PdfPage) sends its clicks here to open the source, and gets this editor's line clicks back.
+  const pdfChannel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    const channel = new BroadcastChannel(pdfChannelName(projectId));
+    pdfChannel.current = channel;
+    channel.onmessage = (event: MessageEvent<PdfMessage>) => {
+      if (event.data.type !== 'source') return;
+      const { page, x, y, clicked } = event.data;
+      void showInSourceRef.current(page, x, y, clicked);
+      channel.postMessage({ type: 'source-shown' } satisfies PdfMessage);
+    };
+    return () => {
+      channel.close();
+      pdfChannel.current = null;
+    };
+  }, [projectId]);
+
   useEffect(() => {
     const source = new EventSource(`/api/projects/${projectId}/events`);
     const on = (name: string, handler: (data: Record<string, any>) => void) =>
@@ -262,7 +281,14 @@ export function ProjectPage() {
   async function showInPdf(path: string, line: number) {
     const sync = await loadSynctex();
     const target = sync && sourceToPdf(sync, path, line);
-    if (target) setPdfMark({ ...target, nonce: Date.now() });
+    if (!target) return;
+    setPdfMark({ ...target, nonce: Date.now() });
+    pdfChannel.current?.postMessage({ type: 'highlight', highlight: { ...target, nonce: Date.now() } } satisfies PdfMessage);
+  }
+
+  /** Opens the PDF in a tab of its own (reusing it when it is already open), still linked to this editor. */
+  function popOutPdf() {
+    window.open(`/project/${projectId}/pdf`, `galley-pdf-${projectId}`)?.focus();
   }
 
   const readText = (file: FileMeta): Promise<string | null> =>
@@ -393,6 +419,8 @@ export function ProjectPage() {
   // Toasts outlive the render that created them, so they call the latest showThread.
   const showThreadRef = useRef(showThread);
   showThreadRef.current = showThread;
+  const showInSourceRef = useRef(showInSource);
+  showInSourceRef.current = showInSource;
 
   async function submitComment(body: string) {
     if (!commentDraft) return;
@@ -686,6 +714,7 @@ export function ProjectPage() {
             emptyMessage={emptyPdfMessage}
             highlight={pdfMark}
             onSyncClick={(page, x, y, clicked) => void showInSource(page, x, y, clicked)}
+            onPopOut={popOutPdf}
           />
         </div>
         {drawer === 'suggestions' && (

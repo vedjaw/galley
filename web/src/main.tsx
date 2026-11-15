@@ -5,6 +5,7 @@ import { AuthPage } from './pages/AuthPage.tsx';
 import { Dashboard } from './pages/Dashboard.tsx';
 import { InvitePage } from './pages/InvitePage.tsx';
 import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordPages.tsx';
+import { PdfPage } from './pages/PdfPage.tsx';
 import { ProjectPage } from './pages/ProjectPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { RequireAuth, SessionProvider } from './session.tsx';
@@ -24,6 +25,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/invite/:token" element={<InvitePage />} />
             <Route path="/" element={<RequireAuth><Dashboard /></RequireAuth>} />
             <Route path="/project/:projectId" element={<RequireAuth><ProjectPage /></RequireAuth>} />
+            <Route path="/project/:projectId/pdf" element={<RequireAuth><PdfPage /></RequireAuth>} />
             <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

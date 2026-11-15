@@ -19,6 +19,8 @@ interface Props {
   highlight: PdfHighlight | null;
   /** A click on a page, in PDF points from the page's top-left corner, with the text under it when there is any. */
   onSyncClick: (page: number, x: number, y: number, clicked: ClickedText | null) => void;
+  /** Opens the PDF in a tab of its own. Without it (in that tab) the button is hidden. */
+  onPopOut?: () => void;
 }
 
 export interface PdfHighlight {
@@ -66,7 +68,7 @@ function clickedText(event: ReactMouseEvent): ClickedText | null {
   };
 }
 
-export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight, onSyncClick }: Props) {
+export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight, onSyncClick, onPopOut }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const slotsRef = useRef<Slot[]>([]);
@@ -255,9 +257,11 @@ export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight,
         <button className="icon-btn" title="Fit width" aria-label="Fit width" onClick={() => setZoom('fit')} disabled={!doc}>
           <Maximize2 size={14} />
         </button>
-        <a className="icon-btn" title="Open in new tab" aria-label="Open PDF in a new tab" href={hasPdf ? url : undefined} target="_blank" rel="noreferrer">
-          <ExternalLink size={14} />
-        </a>
+        {onPopOut && (
+          <button className="icon-btn" title="Open in a new tab (clicks there still show the source here)" aria-label="Open the PDF in a new tab" onClick={onPopOut}>
+            <ExternalLink size={14} />
+          </button>
+        )}
         <a className="icon-btn" title="Download PDF" aria-label="Download PDF" href={hasPdf ? url : undefined} download="output.pdf">
           <Download size={14} />
         </a>
