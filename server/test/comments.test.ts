@@ -96,6 +96,23 @@ describe('comments', () => {
     expect(result.status).toBe(409);
   });
 
+  it('takes general comments on the whole project, which MCP lists too', async () => {
+    const posted = await viewer.post(`/api/projects/${projectId}/comments`, { body: 'Is the abstract final?' });
+    expect(posted.status).toBe(201);
+    expect(posted.data.thread).toMatchObject({ file_id: null, path: null, quote: '', anchor: null, detached: false });
+    const id = posted.data.thread.id;
+    expect((await threads())[0].id).toBe(id);
+    expect((await owner.post(`/api/projects/${projectId}/comments/${id}/replies`, { body: 'Not yet' })).status).toBe(201);
+    expect((await viewer.post(`/api/projects/${projectId}/comments`, { body: '   ' })).status).toBe(400);
+
+    const mcp = await connectMcp(server.base, (await owner.post('/api/tokens', { name: 'Claude' })).data.token);
+    const listed = await mcp.call('list_comments', { project: projectId });
+    expect(listed.text).toContain(`[thread ${id}] general comment on the whole project`);
+    expect((await mcp.call('reply_to_comment', { project: projectId, thread_id: id, body: 'I can tighten it.' })).text).toContain('on the project');
+    await mcp.client.close();
+    expect((await owner.post(`/api/projects/${projectId}/comments/${id}/resolve`, {})).data.thread.resolved).toBe(true);
+  });
+
   it('works over MCP', async () => {
     const mcp = await connectMcp(server.base, (await owner.post('/api/tokens', { name: 'Claude Code' })).data.token);
     const ambiguous = await mcp.call('add_comment', { project: projectId, path: 'main.tex', quote: '\\section', body: 'x' });

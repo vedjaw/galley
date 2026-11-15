@@ -1,8 +1,8 @@
-import { ChevronLeft, FileArchive, File as FileIcon, Loader2, MessageSquare, Play, Settings2, Share2, Sparkles } from 'lucide-react';
+import { ChevronLeft, FileArchive, File as FileIcon, Loader2, MessageSquare, PenLine, Play, Settings2, Share2, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, errorMessage, formatSize } from '../api.ts';
+import { api, ApiError, errorMessage, formatSize } from '../api.ts';
 import type { Build, CommentThread, FileMeta, Project, Proposal, Role, ThreadComment } from '../api.ts';
 import { Avatar, PromptDialog } from '../components/ui.tsx';
 import { CodeEditor } from '../editor/CodeEditor.tsx';
@@ -20,6 +20,7 @@ import { ProjectSettingsDialog } from '../editor/ProjectSettingsDialog.tsx';
 import { ReviewDialog } from '../editor/ReviewDialog.tsx';
 import { authorLabel, ReviewPanel } from '../editor/ReviewPanel.tsx';
 import { ShareDialog } from '../editor/ShareDialog.tsx';
+import { SuggestEditor } from '../editor/SuggestEditor.tsx';
 import { useUser } from '../session.tsx';
 import { useToast } from '../toasts.tsx';
 
@@ -62,7 +63,11 @@ export function ProjectPage() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [membersVersion, setMembersVersion] = useState(0);
-  const [loadError, setLoadError] = useState('');
+  const [loadError, setLoadError] = useState<{ message: string; notFound: boolean } | null>(null);
+  /** Files open in suggesting mode: the text each started from, and whether it changed since. The text is in draftText. */
+  const [drafts, setDrafts] = useState<Record<string, { base: string; dirty: boolean }>>({});
+  const draftText = useRef(new Map<string, string>());
+  const [sendingSuggestion, setSendingSuggestion] = useState(false);
   const [split, setSplit] = useState(() => Number(localStorage.getItem('galley:split')) || 0.5);
   const compilingRef = useRef(false);
   const lastCompiledAt = useRef<string | null>(null);
@@ -74,8 +79,9 @@ export function ProjectPage() {
   const activeFile = files.find((file) => file.id === activeId) ?? null;
   const pendingPaths = useMemo(() => new Set(pending.map((proposal) => proposal.path)), [pending]);
   const activeSuggestion = activeFile ? pending.find((proposal) => proposal.path === activeFile.path) : undefined;
+  const draft = activeFile ? drafts[activeFile.id] : undefined;
   const openThreads = threads.filter((thread) => !thread.resolved).length;
-  const fileThreads = useMemo(() => threads.filter((thread) => thread.file_id === activeId && !thread.resolved), [threads, activeId]);
+  const fileThreads = useMemo(() => threads.filter((thread) => thread.file_id !== null && thread.file_id === activeId && !thread.resolved), [threads, activeId]);
 
   const applyBuild = useCallback((next: Build | null) => {
     if (!next) return;
@@ -131,9 +137,10 @@ export function ProjectPage() {
         if (data.build?.hasPdf) setPdfVersion((version) => version + 1);
         else void compile();
       })
-      .catch((err) => setLoadError(errorMessage(err)));
-    void loadProposals();
-    void loadComments();
+      .catch((err) => setLoadError({ message: errorMessage(err), notFound: err instanceof ApiError && err.status === 404 }));
+    // Without access these fail too; the project's own error above is what the page shows.
+    loadProposals().catch(() => {});
+    loadComments().catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -168,7 +175,8 @@ export function ProjectPage() {
     on('activity', (data) => data.message && notify(data.message));
     on('proposals', (data) => {
       void loadProposals();
-      if (data.message) {
+      // Your own browser suggestions need no toast; Claude's do, even though it acts as you.
+      if (data.message && !(data.by === user.id && data.viaMcp === false)) {
         notify(data.message, {
           action: data.proposalId ? { label: 'Review', run: () => setReviewId(data.proposalId) } : undefined,
         });
@@ -373,9 +381,9 @@ export function ProjectPage() {
     const thread = threads.find((item) => item.id === id);
     setDrawer('comments');
     setActiveThreadId(id);
-    if (!thread || thread.detached) return;
+    if (!thread || thread.detached || thread.file_id === null) return;
     // Resolved threads have no highlight, so go to their line instead.
-    if (thread.resolved) return jumpTo(thread.path, thread.line);
+    if (thread.resolved) return jumpTo(thread.path ?? undefined, thread.line);
     if (thread.file_id !== activeId) {
       setJump(null);
       setActiveId(thread.file_id);
@@ -397,6 +405,67 @@ export function ProjectPage() {
     setCommentDraft(null);
     setActiveThreadId(thread.id);
     await loadComments();
+  }
+
+  async function submitGeneralComment(body: string) {
+    const { thread } = await api.post<{ thread: CommentThread }>(`/projects/${projectId}/comments`, { body });
+    setActiveThreadId(thread.id);
+    await loadComments();
+  }
+
+  /** Opens the file in suggesting mode, from the live text with your own pending suggestion for it applied. */
+  async function startSuggesting(file: FileMeta) {
+    try {
+      const { text } = await api.get<{ text: string }>(`/projects/${projectId}/files/${file.id}/suggestion`);
+      draftText.current.set(file.id, text);
+      setDrafts((current) => ({ ...current, [file.id]: { base: text, dirty: false } }));
+    } catch (err) {
+      notify(errorMessage(err), { tone: 'error' });
+    }
+  }
+
+  function updateDraft(fileId: string, text: string) {
+    draftText.current.set(fileId, text);
+    const started = drafts[fileId];
+    if (started && started.dirty !== (text !== started.base)) setDrafts((current) => ({ ...current, [fileId]: { ...started, dirty: text !== started.base } }));
+  }
+
+  function closeDraft(fileId: string) {
+    draftText.current.delete(fileId);
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[fileId];
+      return next;
+    });
+  }
+
+  function discardSuggestion(fileId: string) {
+    if (drafts[fileId]?.dirty && !confirm('Discard the changes you were suggesting to this file?')) return;
+    closeDraft(fileId);
+  }
+
+  async function sendSuggestion(file: FileMeta) {
+    const started = drafts[file.id];
+    const content = draftText.current.get(file.id);
+    if (!started || content === undefined) return;
+    setSendingSuggestion(true);
+    try {
+      const result = await api.post<{ proposal: Proposal | null; note: string | null }>(`/projects/${projectId}/files/${file.id}/suggestion`, {
+        base: started.base,
+        content,
+      });
+      closeDraft(file.id);
+      await loadProposals();
+      const sent = result.proposal;
+      notify(sent ? 'Suggestion sent. Anyone who can edit can accept or reject it under Suggestions.' : (result.note ?? 'There was nothing to suggest'), {
+        tone: 'success',
+        action: sent ? { label: 'Review', run: () => setReviewId(sent.id) } : undefined,
+      });
+    } catch (err) {
+      notify(errorMessage(err), { tone: 'error' });
+    } finally {
+      setSendingSuggestion(false);
+    }
   }
 
   async function commentAction(run: () => Promise<unknown>) {
@@ -450,7 +519,14 @@ export function ProjectPage() {
       <div className="page-loading">
         {loadError ? (
           <div className="empty-state">
-            <p className="error-text">{loadError}</p>
+            {loadError.notFound ? (
+              <>
+                <h2>Project not found</h2>
+                <p className="muted">No project at this link is open to you. Check the link, or ask the project’s owner to invite you.</p>
+              </>
+            ) : (
+              <p className="error-text">{loadError.message}</p>
+            )}
             <Link to="/" className="btn">
               Back to projects
             </Link>
@@ -522,12 +598,29 @@ export function ProjectPage() {
         <div className="panes" ref={panesRef}>
           <section className="editor-pane" style={{ width: `${split * 100}%` }}>
             <div className="pane-head">
-              {activeFile?.kind === 'text' && <span className={`connection-dot ${connection}`} title={`Live sync: ${connection}`} />}
+              {activeFile?.kind === 'text' && !draft && <span className={`connection-dot ${connection}`} title={`Live sync: ${connection}`} />}
               <span className="path">{activeFile?.path ?? 'No file open'}</span>
               <div className="spacer" />
               {role === 'viewer' && activeFile?.kind === 'text' && <span className="badge">Read only</span>}
+              {canEdit && activeFile?.kind === 'text' && !draft && (
+                <button className="btn btn-ghost btn-small" title="Suggest changes for others to review, instead of editing the file" onClick={() => void startSuggesting(activeFile)}>
+                  <PenLine size={14} /> Suggest changes
+                </button>
+              )}
             </div>
-            {activeSuggestion && (
+            {activeFile && draft && (
+              <div className="suggestion-bar">
+                <PenLine size={15} />
+                <span className="spacer">Suggesting: edits apply only once sent and accepted.</span>
+                <button className="btn btn-small" onClick={() => discardSuggestion(activeFile.id)}>
+                  Discard
+                </button>
+                <button className="btn btn-small btn-ai" disabled={!draft.dirty || sendingSuggestion} onClick={() => void sendSuggestion(activeFile)}>
+                  Send suggestion
+                </button>
+              </div>
+            )}
+            {activeSuggestion && !draft && (
               <div className="suggestion-bar">
                 <Sparkles size={15} />
                 <span className="spacer">{authorLabel(activeSuggestion)} suggested changes to this file</span>
@@ -536,7 +629,15 @@ export function ProjectPage() {
                 </button>
               </div>
             )}
-            {activeFile?.kind === 'text' ? (
+            {activeFile?.kind === 'text' && draft ? (
+              <SuggestEditor
+                key={`suggest:${activeFile.id}`}
+                base={draft.base}
+                initial={draftText.current.get(activeFile.id) ?? draft.base}
+                getCitationKeys={() => bibKeys.current}
+                onChange={(text) => updateDraft(activeFile.id, text)}
+              />
+            ) : activeFile?.kind === 'text' ? (
               <CodeEditor
                 // Remount with a fresh Yjs document when edit rights change, so no edits the server refused linger locally.
                 key={`${activeFile.id}:${canEdit}`}
@@ -611,6 +712,7 @@ export function ProjectPage() {
             role={role}
             onSubmitDraft={submitComment}
             onCancelDraft={() => setCommentDraft(null)}
+            onSubmitGeneral={submitGeneralComment}
             onSelect={(thread) => showThread(thread.id)}
             onReply={replyToThread}
             onResolve={resolveThread}

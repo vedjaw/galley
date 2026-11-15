@@ -94,12 +94,13 @@ export interface ThreadComment {
 
 export interface CommentThread {
   id: string;
-  file_id: string;
-  path: string;
-  /** The passage as it read when the thread started. */
+  /** The file the thread is on, or null for a general comment on the whole project. */
+  file_id: string | null;
+  path: string | null;
+  /** The passage as it read when the thread started (empty for a general comment). */
   quote: string;
-  /** Base64 Yjs relative positions of the passage. */
-  anchor: { start: string; end: string };
+  /** Base64 Yjs relative positions of the passage (null for a general comment). */
+  anchor: { start: string; end: string } | null;
   /** Where the passage is in the shared document; `detached` once its text was deleted. */
   from: number;
   to: number;

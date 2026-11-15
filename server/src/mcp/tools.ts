@@ -67,10 +67,13 @@ const editMode = (project: Pick<Project, 'ai_edit_mode'>) =>
 
 function formatThread(thread: ThreadView): string {
   const quote = thread.quote.length > 120 ? `${thread.quote.slice(0, 120)}…` : thread.quote;
-  const where = thread.detached ? `${thread.path} (the text it was on has been deleted)` : `${thread.path}:${thread.line}`;
+  const where =
+    thread.path === null
+      ? 'general comment on the whole project'
+      : `${thread.detached ? `${thread.path} (the text it was on has been deleted)` : `${thread.path}:${thread.line}`}, on ${JSON.stringify(quote)}`;
   const status = thread.resolved ? ` — RESOLVED${thread.resolved_by_name ? ` by ${thread.resolved_by_name}` : ''}` : '';
   return [
-    `[thread ${thread.id}] ${where}, on ${JSON.stringify(quote)}${status}`,
+    `[thread ${thread.id}] ${where}${status}`,
     ...thread.comments.map((comment) => {
       const author = comment.client_label ? `${comment.client_label} (${comment.author_name})` : comment.author_name;
       return `  ${author}, ${ago(comment.created_at)}: ${comment.body.split('\n').join('\n    ')}`;
@@ -553,7 +556,7 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
       run(async () => {
         const { project } = await resolveProject(ref);
         const thread = await addReply(project, thread_id, actor, body);
-        return `Replied in thread ${thread.id} on ${thread.path}${thread.detached ? '' : `:${thread.line}`}.`;
+        return `Replied in thread ${thread.id} on ${thread.path === null ? 'the project' : `${thread.path}${thread.detached ? '' : `:${thread.line}`}`}.`;
       }),
   );
 
@@ -570,7 +573,7 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
       run(async () => {
         const { project, role } = await resolveProject(ref);
         const thread = await setResolved(project, role, thread_id, user, resolved ?? true);
-        return `${thread.resolved ? 'Resolved' : 'Reopened'} thread ${thread.id} on ${thread.path}.`;
+        return `${thread.resolved ? 'Resolved' : 'Reopened'} thread ${thread.id} on ${thread.path ?? 'the project'}.`;
       }),
   );
 

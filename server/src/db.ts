@@ -127,6 +127,10 @@ CREATE TABLE IF NOT EXISTS comment_threads (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS comment_threads_project_idx ON comment_threads(project_id);
+-- A thread without a file is a general comment on the whole project, with no passage to anchor to.
+ALTER TABLE comment_threads ALTER COLUMN file_id DROP NOT NULL;
+ALTER TABLE comment_threads ALTER COLUMN anchor_start DROP NOT NULL;
+ALTER TABLE comment_threads ALTER COLUMN anchor_end DROP NOT NULL;
 CREATE TABLE IF NOT EXISTS comments (
   id TEXT PRIMARY KEY,
   thread_id TEXT NOT NULL REFERENCES comment_threads(id) ON DELETE CASCADE,

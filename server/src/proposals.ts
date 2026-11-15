@@ -79,11 +79,15 @@ export interface ChangeOutcome {
 /** Receives the author's current view of the file (null = does not exist) and returns the new text (null = delete). */
 export type Transform = (current: string | null) => string | null;
 
-async function pendingFor(projectId: string, path: string, authorId: string): Promise<Proposal | null> {
+/**
+ * The author's pending change to a file. What someone suggests in the browser (client_label null) and what their
+ * Claude Code suggests through MCP stay separate suggestions, each reviewed on its own.
+ */
+async function pendingFor(projectId: string, path: string, authorId: string, viaMcp: boolean): Promise<Proposal | null> {
   return db.one<Proposal>(
-    `SELECT * FROM proposals WHERE project_id = $1 AND path = $2 AND author_id = $3 AND status = 'pending'
+    `SELECT * FROM proposals WHERE project_id = $1 AND path = $2 AND author_id = $3 AND status = 'pending' AND (client_label IS NOT NULL) = $4
      ORDER BY created_at DESC LIMIT 1`,
-    [projectId, path, authorId],
+    [projectId, path, authorId, viaMcp],
   );
 }
 
@@ -107,9 +111,9 @@ export interface AuthorView {
   text: string | null;
 }
 
-export async function authorView(projectId: string, path: string, authorId: string): Promise<AuthorView> {
+export async function authorView(projectId: string, path: string, authorId: string, viaMcp = true): Promise<AuthorView> {
   const file = await getFileByPath(projectId, path);
-  const found = await pendingFor(projectId, path, authorId);
+  const found = await pendingFor(projectId, path, authorId, viaMcp);
   if (found) {
     const pending = await rebase(found);
     return { file, pending, text: pending.kind === 'delete' ? null : pending.proposed_content };
@@ -118,9 +122,12 @@ export async function authorView(projectId: string, path: string, authorId: stri
   return { file, pending: null, text: await readText(file.id) };
 }
 
-/** Path → text for every pending change by this author (null = pending deletion). Used for preview builds and search. */
+/** Path → text for every pending MCP change by this author (null = pending deletion). Used for preview builds and search. */
 export async function authorOverrides(projectId: string, authorId: string): Promise<Map<string, string | null>> {
-  const rows = await db.query<Proposal>(`SELECT * FROM proposals WHERE project_id = $1 AND author_id = $2 AND status = 'pending'`, [projectId, authorId]);
+  const rows = await db.query<Proposal>(
+    `SELECT * FROM proposals WHERE project_id = $1 AND author_id = $2 AND status = 'pending' AND client_label IS NOT NULL`,
+    [projectId, authorId],
+  );
   const overrides = new Map<string, string | null>();
   for (const row of rows) {
     const proposal = await rebase(row);
@@ -138,8 +145,25 @@ export async function proposeChange(project: Project, actor: Actor, path: string
     : recordProposal(project, actor, path, transform, summary);
 }
 
+/**
+ * Records what someone wrote in the browser's suggesting mode as a suggestion, whatever the project's setting for AI
+ * edits. `base` is the text they started from; edits others made since are merged in, so accepting the suggestion
+ * changes only what its author changed.
+ */
+export async function suggestEdit(project: Project, actor: Actor, path: string, base: string, content: string): Promise<ChangeOutcome> {
+  return recordProposal(project, actor, path, (current) => {
+    if (current === null) throw new HttpError(409, `${path} was deleted while you were suggesting changes to it`);
+    if (current === base) return content;
+    const merged = threeWayMerge(base, content, current);
+    if (merged === null) throw new HttpError(409, 'Someone changed the same lines while you were suggesting. Copy your text, discard the suggestion and start again from the current version.');
+    return merged;
+  });
+}
+
 async function recordProposal(project: Project, actor: Actor, path: string, transform: Transform, summary?: string): Promise<ChangeOutcome> {
-  const view = await authorView(project.id, path, actor.user.id);
+  const view = await authorView(project.id, path, actor.user.id, actor.clientLabel !== null);
+  // Lets the author's own browser skip the toast; Claude's suggestions are announced even though it acts as them.
+  const by = { by: actor.user.id, viaMcp: actor.clientLabel !== null };
   if (view.file?.kind === 'binary') throw new HttpError(400, `${path} is a binary file and cannot be edited as text`);
   const before = view.text;
   const after = transform(before);
@@ -159,7 +183,7 @@ async function recordProposal(project: Project, actor: Actor, path: string, tran
        WHERE id = $1 RETURNING *`,
       [pending.id, kind, after, appendSummary(pending.summary, summary), actor.clientLabel],
     );
-    publish(project.id, 'proposals', { message: `${label} updated its suggested change to ${path}`, proposalId: pending.id });
+    publish(project.id, 'proposals', { message: `${label} updated ${actor.clientLabel ? 'its' : 'their'} suggested change to ${path}`, proposalId: pending.id, ...by });
     return { mode: 'review', proposal: updated, path, diff };
   }
 
@@ -169,7 +193,7 @@ async function recordProposal(project: Project, actor: Actor, path: string, tran
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
     [newId(), project.id, view.file?.id ?? null, path, kind, before, after, summary?.trim() ?? '', actor.user.id, actor.clientLabel],
   );
-  publish(project.id, 'proposals', { message: `${label} suggested a change to ${path}`, proposalId: created!.id });
+  publish(project.id, 'proposals', { message: `${label} suggested a change to ${path}`, proposalId: created!.id, ...by });
   return { mode: 'review', proposal: created, path, diff };
 }
 
@@ -360,7 +384,7 @@ export async function reopenProposal(project: Project, proposalId: string): Prom
   if (proposal.kind !== 'create' && !file) throw new HttpError(409, `${proposal.path} no longer exists, so this change cannot be reopened`);
   // The file may have been renamed since; history rows keep the old path.
   const path = file?.path ?? proposal.path;
-  if (await pendingFor(project.id, path, proposal.author_id)) {
+  if (await pendingFor(project.id, path, proposal.author_id, proposal.client_label !== null)) {
     throw new HttpError(409, `The same author has a newer suggestion for ${path} waiting for review. Accept or reject that one first.`);
   }
   const row = await db.one<Proposal>(
@@ -374,7 +398,7 @@ export async function reopenProposal(project: Project, proposalId: string): Prom
 }
 
 export async function withdrawProposal(projectId: string, path: string, authorId: string): Promise<Proposal | null> {
-  const proposal = await pendingFor(projectId, path, authorId);
+  const proposal = await pendingFor(projectId, path, authorId, true);
   return proposal ? resolve(proposal, 'withdrawn', null, 'Withdrawn by the author') : null;
 }
 

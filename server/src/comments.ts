@@ -14,16 +14,17 @@ import { HttpError, newId } from './util.ts';
 /**
  * Comment threads attach to a passage of a text file. The passage is stored as two Yjs relative positions, so it
  * follows the text while people edit around it. If the passage itself is deleted, the thread stays, marked detached.
+ * A general thread has no file or passage: it is about the project as a whole.
  */
 
 interface ThreadRow {
   id: string;
   project_id: string;
-  file_id: string;
-  path: string;
+  file_id: string | null;
+  path: string | null;
   quote: string;
-  anchor_start: Uint8Array;
-  anchor_end: Uint8Array;
+  anchor_start: Uint8Array | null;
+  anchor_end: Uint8Array | null;
   created_by: string;
   resolved_by: string | null;
   resolved_at: Date | null;
@@ -52,12 +53,13 @@ export interface CommentView {
 
 export interface ThreadView {
   id: string;
-  file_id: string;
-  path: string;
-  /** The passage as it read when the thread started. */
+  /** The file the thread is on, or null for a general comment on the whole project. */
+  file_id: string | null;
+  path: string | null;
+  /** The passage as it read when the thread started (empty for a general comment). */
   quote: string;
   /** Base64 Yjs relative positions, which editors resolve against their own copy of the document. */
-  anchor: { start: string; end: string };
+  anchor: { start: string; end: string } | null;
   /** Where the passage is in the shared document now; `detached` once its text was deleted. */
   from: number;
   to: number;
@@ -129,6 +131,7 @@ function findQuote(text: string, quote: string, path: string, options: { near?: 
 }
 
 function locate(doc: Y.Doc, thread: ThreadRow): { from: number; to: number } | null {
+  if (!thread.anchor_start || !thread.anchor_end) return null;
   const start = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(thread.anchor_start), doc);
   const end = Y.createAbsolutePositionFromRelativePosition(Y.decodeRelativePosition(thread.anchor_end), doc);
   return start && end ? { from: start.index, to: Math.max(start.index, end.index) } : null;
@@ -162,7 +165,7 @@ async function insertComment(threadId: string, actor: Actor, body: string): Prom
 
 async function findThread(projectId: string, threadId: string): Promise<ThreadRow> {
   const thread = await db.one<ThreadRow>(
-    'SELECT t.*, f.path FROM comment_threads t JOIN files f ON f.id = t.file_id WHERE t.id = $1 AND t.project_id = $2',
+    'SELECT t.*, f.path FROM comment_threads t LEFT JOIN files f ON f.id = t.file_id WHERE t.id = $1 AND t.project_id = $2',
     [threadId, projectId],
   );
   if (!thread) throw new HttpError(404, 'Comment thread not found');
@@ -175,7 +178,7 @@ async function threadView(projectId: string, threadId: string): Promise<ThreadVi
 
 export async function listThreads(projectId: string, options: { fileId?: string; threadId?: string; includeResolved?: boolean } = {}): Promise<ThreadView[]> {
   const threads = await db.query<ThreadRow>(
-    `SELECT t.*, f.path FROM comment_threads t JOIN files f ON f.id = t.file_id
+    `SELECT t.*, f.path FROM comment_threads t LEFT JOIN files f ON f.id = t.file_id
      WHERE t.project_id = $1 AND ($2::text IS NULL OR t.file_id = $2) AND ($3::text IS NULL OR t.id = $3) AND ($4::boolean OR t.resolved_at IS NULL)`,
     [projectId, options.fileId ?? null, options.threadId ?? null, options.includeResolved ?? true],
   );
@@ -189,7 +192,7 @@ export async function listThreads(projectId: string, options: { fileId?: string;
   const photos = new Map(users.map((user) => [user.id, photoVersion(user.avatar_updated_at)]));
 
   const places = new Map<string, { from: number; to: number; line: number; detached: boolean }>();
-  for (const fileId of new Set(threads.map((thread) => thread.file_id))) {
+  for (const fileId of new Set(threads.flatMap((thread) => (thread.file_id ? [thread.file_id] : [])))) {
     await withDoc(fileId, (doc) => {
       const text = doc.getText('content').toString();
       for (const thread of threads.filter((item) => item.file_id === fileId)) {
@@ -219,8 +222,11 @@ export async function listThreads(projectId: string, options: { fileId?: string;
       file_id: thread.file_id,
       path: thread.path,
       quote: thread.quote,
-      anchor: { start: Buffer.from(thread.anchor_start).toString('base64'), end: Buffer.from(thread.anchor_end).toString('base64') },
-      ...places.get(thread.id)!,
+      anchor:
+        thread.anchor_start && thread.anchor_end
+          ? { start: Buffer.from(thread.anchor_start).toString('base64'), end: Buffer.from(thread.anchor_end).toString('base64') }
+          : null,
+      ...(places.get(thread.id) ?? { from: 0, to: 0, line: 0, detached: false }),
       created_by: thread.created_by,
       resolved: thread.resolved_at !== null,
       resolved_by_name: thread.resolved_by ? (names.get(thread.resolved_by) ?? null) : null,
@@ -228,19 +234,28 @@ export async function listThreads(projectId: string, options: { fileId?: string;
       created_at: thread.created_at,
       comments: byThread.get(thread.id) ?? [],
     }))
-    .sort((a, b) => a.path.localeCompare(b.path) || Number(a.detached) - Number(b.detached) || a.from - b.from || +a.created_at - +b.created_at);
+    .sort((a, b) => Number(b.file_id === null) - Number(a.file_id === null) || (a.path ?? '').localeCompare(b.path ?? '') || Number(a.detached) - Number(b.detached) || a.from - b.from || +a.created_at - +b.created_at);
 }
 
 /**
  * Starts a thread on `quote` in a text file. The browser passes `near` (where the selection was), so the nearest
- * match wins even if the text moved meanwhile; MCP clients pass a unique quote or an `occurrence`.
+ * match wins even if the text moved meanwhile; MCP clients pass a unique quote or an `occurrence`. Without a file,
+ * the thread is a general comment on the whole project.
  */
 export async function createThread(
   project: Project,
-  file: FileMeta,
+  file: FileMeta | null,
   actor: Actor,
   input: { quote: string; body: unknown; near?: number; occurrence?: number },
 ): Promise<ThreadView> {
+  if (!file) {
+    const body = requireBody(input.body);
+    const id = newId();
+    await db.query(`INSERT INTO comment_threads (id, project_id, quote, created_by) VALUES ($1, $2, '', $3)`, [id, project.id, actor.user.id]);
+    await insertComment(id, actor, body);
+    announce(project.id, actor, 'commented on the project', id);
+    return threadView(project.id, id);
+  }
   if (file.kind !== 'text') throw new HttpError(400, `${file.path} is a binary file, so it cannot be commented on`);
   const body = requireBody(input.body);
   const anchor = await withDoc(file.id, (doc) => {
@@ -272,7 +287,7 @@ export async function addReply(project: Project, threadId: string, actor: Actor,
   await insertComment(thread.id, actor, requireBody(body));
   // Replying reopens a resolved thread, as in most editors.
   await db.query('UPDATE comment_threads SET resolved_at = NULL, resolved_by = NULL, updated_at = now() WHERE id = $1', [thread.id]);
-  announce(project.id, actor, `replied to a comment on ${thread.path}`, thread.id);
+  announce(project.id, actor, `replied to a comment on ${thread.path ?? 'the project'}`, thread.id);
   return threadView(project.id, thread.id);
 }
 

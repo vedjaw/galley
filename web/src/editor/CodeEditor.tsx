@@ -152,10 +152,11 @@ export function CodeEditor(props: Props) {
     const ydoc = ydocRef.current;
     if (!view || !ydoc || !synced) return;
     const length = view.state.doc.length;
-    const ranges = comments.map((thread) => {
-      const from = Math.min(resolveAnchor(ydoc, thread.anchor.start) ?? thread.from, length);
-      const to = Math.min(resolveAnchor(ydoc, thread.anchor.end) ?? thread.to, length);
-      return { id: thread.id, from, to: Math.max(from, to) };
+    const ranges = comments.flatMap(({ id, anchor, from: knownFrom, to: knownTo }) => {
+      if (!anchor) return [];
+      const from = Math.min(resolveAnchor(ydoc, anchor.start) ?? knownFrom, length);
+      const to = Math.min(resolveAnchor(ydoc, anchor.end) ?? knownTo, length);
+      return [{ id, from, to: Math.max(from, to) }];
     });
     view.dispatch({ effects: setCommentRanges.of({ ranges, activeId: activeCommentId }) });
     if (pendingFocus.current && revealComment(view, pendingFocus.current)) pendingFocus.current = null;

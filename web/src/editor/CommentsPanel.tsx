@@ -24,6 +24,8 @@ interface Props {
   role: Role;
   onSubmitDraft: (body: string) => Promise<void>;
   onCancelDraft: () => void;
+  /** Posts a general comment, about the project as a whole rather than a passage. */
+  onSubmitGeneral: (body: string) => Promise<void>;
   onSelect: (thread: CommentThread) => void;
   onReply: (thread: CommentThread, body: string) => Promise<void>;
   onResolve: (thread: CommentThread, resolved: boolean) => void;
@@ -46,10 +48,9 @@ export function CommentsPanel(props: Props) {
   const { threads, draft, activeId, activeFileId, user, role, onClose } = props;
   const [showResolved, setShowResolved] = useState(false);
   const resolvedCount = threads.filter((thread) => thread.resolved).length;
-  // The open file's threads first, each group in document order (the server sorts by path and position).
-  const visible = threads
-    .filter((thread) => showResolved || !thread.resolved)
-    .sort((a, b) => Number(b.file_id === activeFileId) - Number(a.file_id === activeFileId));
+  // General comments first, then the open file's threads, then the rest, each group in the server's order (by path and position).
+  const rank = (thread: CommentThread) => (thread.file_id === null ? 0 : thread.file_id === activeFileId ? 1 : 2);
+  const visible = threads.filter((thread) => showResolved || !thread.resolved).sort((a, b) => rank(a) - rank(b));
 
   return (
     <aside className="review-drawer">
@@ -66,12 +67,18 @@ export function CommentsPanel(props: Props) {
         </button>
       </div>
       <div className="drawer-body">
-        {draft && <Composer key={`${draft.fileId}:${draft.from}:${draft.quote}`} draft={draft} onSubmit={props.onSubmitDraft} onCancel={props.onCancelDraft} />}
+        {draft ? (
+          <Composer key={`${draft.fileId}:${draft.from}:${draft.quote}`} draft={draft} onSubmit={props.onSubmitDraft} onCancel={props.onCancelDraft} />
+        ) : (
+          <Composer draft={null} onSubmit={props.onSubmitGeneral} />
+        )}
         {!draft && visible.length === 0 && (
           <div className="empty-state" style={{ padding: '32px 8px' }}>
             <MessageSquare size={26} />
             <div>No {resolvedCount ? 'open ' : ''}comments.</div>
-            <div className="small">Select text in the editor and click Comment, or press ⌘⌥M (Ctrl+Alt+M). Claude Code can comment too.</div>
+            <div className="small">
+              Write one above about the whole project, or select text in the editor and click Comment (⌘⌥M, or Ctrl+Alt+M). Claude Code can comment too.
+            </div>
           </div>
         )}
         {visible.map((thread) => (
@@ -89,7 +96,8 @@ export function CommentsPanel(props: Props) {
   );
 }
 
-function Composer({ draft, onSubmit, onCancel }: { draft: CommentDraft; onSubmit: (body: string) => Promise<void>; onCancel: () => void }) {
+/** A comment on the selected passage (`draft`), or without one a general comment on the whole project. */
+function Composer({ draft, onSubmit, onCancel }: { draft: CommentDraft | null; onSubmit: (body: string) => Promise<void>; onCancel?: () => void }) {
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -100,37 +108,45 @@ function Composer({ draft, onSubmit, onCancel }: { draft: CommentDraft; onSubmit
     setError('');
     try {
       await onSubmit(body.trim());
+      setBody('');
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div className="thread active">
-      <span className="thread-location">{draft.path}</span>
-      <blockquote className="thread-quote">{draft.quote}</blockquote>
+    <div className={draft ? 'thread active' : 'thread'}>
+      <span className="thread-location">{draft ? draft.path : 'General comment'}</span>
+      {draft && <blockquote className="thread-quote">{draft.quote}</blockquote>}
       <textarea
         className="textarea"
-        autoFocus
-        placeholder="Add a comment…"
+        autoFocus={draft !== null}
+        rows={draft ? undefined : 2}
+        placeholder={draft ? 'Add a comment…' : 'Comment on the whole project…'}
+        aria-label={draft ? 'Comment on the selected text' : 'Comment on the whole project'}
         value={body}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') onCancel();
+          if (event.key === 'Escape') onCancel?.();
           else submitOnModEnter(submit)(event);
         }}
       />
       {error && <p className="error-text">{error}</p>}
-      <div className="row">
-        <span className="faint small spacer">⌘↩ to post</span>
-        <button className="btn btn-small" onClick={onCancel}>
-          Cancel
-        </button>
-        <button className="btn btn-small btn-primary" disabled={busy || !body.trim()} onClick={() => void submit()}>
-          Comment
-        </button>
-      </div>
+      {(draft || body.trim()) && (
+        <div className="row">
+          <span className="faint small spacer">⌘↩ to post</span>
+          {onCancel && (
+            <button className="btn btn-small" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
+          <button className="btn btn-small btn-primary" disabled={busy || !body.trim()} onClick={() => void submit()}>
+            Comment
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -163,10 +179,14 @@ function ThreadCard(
   return (
     <div className={`thread${active ? ' active' : ''}${thread.resolved ? ' resolved' : ''}`}>
       <div className="row">
-        <button className="thread-location" title="Show in the editor" onClick={() => props.onSelect(thread)}>
-          {thread.path}
-          {thread.detached ? '' : `:${props.lines[thread.id] ?? thread.line}`}
-        </button>
+        {thread.file_id === null ? (
+          <span className="thread-location">General comment</span>
+        ) : (
+          <button className="thread-location" title="Show in the editor" onClick={() => props.onSelect(thread)}>
+            {thread.path}
+            {thread.detached ? '' : `:${props.lines[thread.id] ?? thread.line}`}
+          </button>
+        )}
         <div className="spacer" />
         {thread.resolved && <span className="badge badge-success">Resolved</span>}
         {canResolve && (
@@ -180,9 +200,11 @@ function ThreadCard(
           </button>
         )}
       </div>
-      <blockquote className="thread-quote" onClick={() => props.onSelect(thread)}>
-        {thread.quote}
-      </blockquote>
+      {thread.file_id !== null && (
+        <blockquote className="thread-quote" onClick={() => props.onSelect(thread)}>
+          {thread.quote}
+        </blockquote>
+      )}
       {thread.detached && <span className="muted small">The text this comment was on has been deleted.</span>}
       {thread.comments.map((comment, index) => (
         <div className="comment" key={comment.id}>

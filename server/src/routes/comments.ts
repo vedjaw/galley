@@ -14,11 +14,18 @@ commentsRouter.get('/projects/:projectId/comments', async (req, res) => {
   res.json({ threads: await listThreads(project.id) });
 });
 
-/** Starts a thread on `quote`, the selected text, matched nearest to the character offset `from`. */
+/**
+ * Starts a thread on `quote`, the selected text, matched nearest to the character offset `from`. Without a fileId,
+ * the thread is a general comment on the whole project.
+ */
 commentsRouter.post('/projects/:projectId/comments', async (req, res) => {
   const user = requireUser(req);
   const { project } = await requireProject(req.params.projectId, user, 'viewer');
-  const file = await getFile(String(req.body?.fileId ?? ''));
+  if (req.body?.fileId === undefined || req.body?.fileId === null) {
+    res.status(201).json({ thread: await createThread(project, null, { user, clientLabel: null }, { quote: '', body: req.body?.body }) });
+    return;
+  }
+  const file = await getFile(String(req.body.fileId));
   if (!file || file.project_id !== project.id) throw new HttpError(404, 'File not found');
   const from = Number(req.body?.from);
   const quote = typeof req.body?.quote === 'string' ? req.body.quote : '';

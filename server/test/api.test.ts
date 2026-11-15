@@ -43,6 +43,16 @@ describe('projects and permissions', () => {
   it('hides projects from non-members', async () => {
     expect((await other.get(`/api/projects/${projectId}`)).status).toBe(404);
     expect((await other.get('/api/projects')).data.projects).toHaveLength(0);
+    // Knowing a project's id gets an outsider nowhere: every way in answers as if the project did not exist.
+    const base = `/api/projects/${projectId}`;
+    const fileId = (await owner.get(base)).data.files[0].id;
+    for (const path of [`/files/${fileId}/raw`, `/files/${fileId}/suggestion`, '/proposals', '/comments', '/members', '/events', '/output.pdf', '/output.log', '/download']) {
+      expect((await other.get(base + path)).status, path).toBe(404);
+    }
+    expect((await other.post(`${base}/comments`, { body: 'Hello' })).status).toBe(404);
+    expect((await other.post(`${base}/compile`)).status).toBe(404);
+    expect((await other.patch(base, { name: 'Mine now' })).status).toBe(404);
+    expect((await other.delete(base)).status).toBe(404);
   });
 
   it('lets the owner invite, change and remove a member', async () => {

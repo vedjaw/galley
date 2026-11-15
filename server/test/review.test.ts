@@ -39,6 +39,38 @@ afterAll(async () => {
   await server.close();
 });
 
+describe('suggesting from the browser', () => {
+  it('records an editor’s edits as a suggestion, merged with edits made meanwhile and apart from Claude’s', async () => {
+    await upload('notes.tex', 'one\ntwo\nthree\n');
+    const fileId = (await files()).find((file) => file.path === 'notes.tex')!.id;
+    const url = `/api/projects/${projectId}/files/${fileId}/suggestion`;
+    const { text: base } = (await owner.get(url)).data;
+    expect(base).toBe('one\ntwo\nthree\n');
+    // Someone else changes the live file while the suggestion is being written.
+    await upload('notes.tex', 'one\ntwo\nthree\nfour\n');
+    const sent = await owner.post(url, { base, content: 'ONE\ntwo\nthree\n' });
+    expect(sent.status).toBe(201);
+    expect(sent.data.proposal).toMatchObject({ path: 'notes.tex', status: 'pending', client_label: null, author_name: 'Olivia' });
+    expect(await liveText('notes.tex')).toBe('one\ntwo\nthree\nfour\n');
+    // Suggesting again starts from the pending suggestion, and further edits join it.
+    expect((await owner.get(url)).data).toEqual({ text: 'ONE\ntwo\nthree\nfour\n', proposalId: sent.data.proposal.id });
+    // Claude's suggestion for the same file stays separate.
+    expect(await suggest('edit_file', { path: 'notes.tex', old_string: 'three', new_string: 'THREE' })).not.toBe(sent.data.proposal.id);
+    expect((await act(sent.data.proposal.id, 'accept')).status).toBe(200);
+    expect(await liveText('notes.tex')).toBe('ONE\ntwo\nthree\nfour\n');
+  });
+
+  it('is only for people who can edit', async () => {
+    const viewer = new ApiClient(server.base);
+    await viewer.signup('reader@example.com', 'Rae');
+    await share(owner, viewer, projectId, 'reader@example.com', 'viewer');
+    const fileId = (await files()).find((file) => file.path === 'main.tex')!.id;
+    const url = `/api/projects/${projectId}/files/${fileId}/suggestion`;
+    expect((await viewer.get(url)).status).toBe(403);
+    expect((await viewer.post(url, { base: 'a', content: 'b' })).status).toBe(403);
+  });
+});
+
 describe('revoking and reopening suggestions', () => {
   let introId: string;
 
