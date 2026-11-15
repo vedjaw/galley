@@ -9,6 +9,7 @@ import { attachCollab, hocuspocus } from './collab.ts';
 import { config } from './config.ts';
 import { closeDb, initDb } from './db.ts';
 import { mcpRouter } from './mcp/http.ts';
+import { adminRouter } from './routes/admin.ts';
 import { authRouter } from './routes/auth.ts';
 import { commentsRouter } from './routes/comments.ts';
 import { compileRouter } from './routes/compile.ts';
@@ -51,7 +52,7 @@ function apiRouter(): express.Router {
   router.use(express.json({ limit: '12mb' }));
   router.use(sessionMiddleware);
   router.use(csrfGuard);
-  router.use(authRouter, projectsRouter, filesRouter, membersRouter, compileRouter, proposalsRouter, commentsRouter, tokensRouter);
+  router.use(authRouter, projectsRouter, filesRouter, membersRouter, compileRouter, proposalsRouter, commentsRouter, tokensRouter, adminRouter);
   router.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });
   });

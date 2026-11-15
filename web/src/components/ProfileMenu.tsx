@@ -1,4 +1,4 @@
-import { Camera, ImageOff, KeyRound, LogOut, Settings, Trash2 } from 'lucide-react';
+import { Camera, ImageOff, KeyRound, LogOut, Settings, Shield, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -113,6 +113,11 @@ export function ProfileMenu() {
           <Link role="menuitem" to="/settings" onClick={() => setOpen(false)}>
             <Settings size={15} /> Settings
           </Link>
+          {user.admin && (
+            <Link role="menuitem" to="/admin" onClick={() => setOpen(false)}>
+              <Shield size={15} /> Admin
+            </Link>
+          )}
           <button
             role="menuitem"
             onClick={choose(async () => {

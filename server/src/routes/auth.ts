@@ -2,17 +2,15 @@ import crypto from 'node:crypto';
 import express from 'express';
 import type { User } from '../auth.ts';
 import { createSession, destroySession, hashPassword, photoVersion, rateLimit, requireUser, validatePassword, verifyPassword } from '../auth.ts';
-import { forgetBuilds } from '../builds.ts';
-import { applyAccessChange, closeFileConnections } from '../collab.ts';
+import { createResetLink, deleteAccount, RESET_LINK_HOURS } from '../accounts.ts';
+import { isAdmin } from './admin.ts';
 import { config } from '../config.ts';
 import { db, isUniqueViolation } from '../db.ts';
-import { publish } from '../events.ts';
 import type { Invite } from '../invites.ts';
 import { acceptInvite, findInvite } from '../invites.ts';
 import { loginCodeMail, mailEnabled, passwordResetMail, signupCodeMail, trySendMail } from '../mail.ts';
-import { HttpError, newId, normalizeEmail, publicOrigin, randomToken, requireString, sha256 } from '../util.ts';
+import { HttpError, newId, normalizeEmail, publicOrigin, requireString, sha256 } from '../util.ts';
 
-const RESET_LINK_HOURS = 1;
 /** How long an emailed code (for signing up or signing in) works, and how many wrong tries it survives. */
 const CODE_MINUTES = 15;
 const CODE_TRIES = 5;
@@ -22,12 +20,15 @@ const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 
 export const authRouter = express.Router();
 
+/** The account as the browser sees it, including whether it may open /admin. */
+const withAdmin = (user: User) => ({ ...user, admin: isAdmin(user) });
+
 authRouter.get('/config', (_req, res) => {
   res.json({ registration: config.registration, mail: mailEnabled() });
 });
 
 authRouter.get('/auth/me', (req, res) => {
-  res.json({ user: req.user ?? null });
+  res.json({ user: req.user ? withAdmin(req.user) : null });
 });
 
 /**
@@ -106,7 +107,7 @@ authRouter.post('/auth/signup', async (req, res) => {
   }
   if (invite) await acceptInvite(invite, user);
   await createSession(req, res, user.id);
-  res.status(201).json({ user, projectId: invite?.project_id ?? null });
+  res.status(201).json({ user: withAdmin(user), projectId: invite?.project_id ?? null });
 });
 
 /** Signs in with the password, or with a code from /auth/login/code instead. */
@@ -126,7 +127,7 @@ authRouter.post('/auth/login', async (req, res) => {
     if (!row || !(await verifyPassword(password, row.password_hash))) throw new HttpError(401, 'Incorrect email or password');
   }
   await createSession(req, res, row.id);
-  res.json({ user: { id: row.id, email: row.email, name: row.name, photo: photoVersion(row.avatar_updated_at) } });
+  res.json({ user: withAdmin({ id: row.id, email: row.email, name: row.name, photo: photoVersion(row.avatar_updated_at) }) });
 });
 
 /**
@@ -162,14 +163,7 @@ authRouter.post('/auth/forgot', async (req, res) => {
   rateLimit(`forgot:${email}`, 3, 60 * 60 * 1000);
   const user = await db.one<{ id: string }>('SELECT id FROM users WHERE email = $1', [email]);
   if (user) {
-    const token = randomToken(32);
-    await db.query('DELETE FROM password_resets WHERE user_id = $1 OR expires_at < now()', [user.id]);
-    await db.query('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES ($1, $2, $3)', [
-      sha256(token),
-      user.id,
-      new Date(Date.now() + RESET_LINK_HOURS * 60 * 60 * 1000),
-    ]);
-    const link = `${publicOrigin(req)}/reset-password?token=${token}`;
+    const link = await createResetLink(user.id, publicOrigin(req));
     // Not awaited: how long the reply takes must not reveal whether an email went out.
     if (mailEnabled()) void trySendMail(passwordResetMail(email, link));
     else console.log(`[auth] Password reset link for ${email}, valid for ${RESET_LINK_HOURS} hour (email is not set up on this server): ${link}`);
@@ -191,7 +185,7 @@ authRouter.post('/auth/reset', async (req, res) => {
   await db.query('DELETE FROM password_resets WHERE user_id = $1', [user.id]);
   await db.query('DELETE FROM sessions WHERE user_id = $1', [user.id]);
   await createSession(req, res, user.id);
-  res.json({ user });
+  res.json({ user: withAdmin(user) });
 });
 
 authRouter.post('/auth/logout', async (req, res) => {
@@ -212,7 +206,7 @@ authRouter.patch('/auth/me', async (req, res) => {
     }
     await db.query('UPDATE users SET password_hash = $2 WHERE id = $1', [user.id, await hashPassword(validatePassword(req.body.newPassword))]);
   }
-  res.json({ user });
+  res.json({ user: withAdmin(user) });
 });
 
 // Profile photos are small raster images, recognised by their first bytes rather than by the declared type.
@@ -232,13 +226,13 @@ authRouter.put('/auth/me/photo', express.raw({ type: () => true, limit: '2mb' })
     'UPDATE users SET avatar = $2, avatar_type = $3, avatar_updated_at = now() WHERE id = $1 RETURNING avatar_updated_at',
     [user.id, bytes, type],
   );
-  res.json({ user: { ...user, photo: photoVersion(row!.avatar_updated_at) } });
+  res.json({ user: withAdmin({ ...user, photo: photoVersion(row!.avatar_updated_at) }) });
 });
 
 authRouter.delete('/auth/me/photo', async (req, res) => {
   const user = requireUser(req);
   await db.query('UPDATE users SET avatar = NULL, avatar_type = NULL, avatar_updated_at = NULL WHERE id = $1', [user.id]);
-  res.json({ user: { ...user, photo: null } });
+  res.json({ user: withAdmin({ ...user, photo: null }) });
 });
 
 authRouter.get('/users/:userId/photo', async (req, res) => {
@@ -267,27 +261,7 @@ authRouter.post('/auth/me/delete', async (req, res) => {
   rateLimit(`delete:${user.id}`, 5, 15 * 60 * 1000);
   const row = await db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [user.id]);
   if (!row || !(await verifyPassword(String(req.body?.password ?? ''), row.password_hash))) throw new HttpError(400, 'That password is incorrect');
-  const owned = await db.query<{ id: string }>(
-    `SELECT project_id AS id FROM project_members m WHERE user_id = $1 AND role = 'owner'
-       AND NOT EXISTS (SELECT 1 FROM project_members o WHERE o.project_id = m.project_id AND o.user_id <> $1 AND o.role = 'owner')`,
-    [user.id],
-  );
-  const ownedIds = owned.map((project) => project.id);
-  const ownedFiles = owned.length ? await db.query<{ id: string }>('SELECT id FROM files WHERE project_id = ANY($1)', [ownedIds]) : [];
-  const memberships = (await db.query<{ project_id: string }>('SELECT project_id FROM project_members WHERE user_id = $1', [user.id])).filter(
-    ({ project_id }) => !ownedIds.includes(project_id),
-  );
-  if (owned.length) await db.query('DELETE FROM projects WHERE id = ANY($1)', [ownedIds]);
-  await db.query('DELETE FROM users WHERE id = $1', [user.id]);
-  for (const file of ownedFiles) closeFileConnections(file.id);
-  for (const project of owned) {
-    await forgetBuilds(project.id);
-    publish(project.id, 'access', { removed: true });
-  }
-  for (const { project_id } of memberships) {
-    applyAccessChange(project_id, user.id, null);
-    publish(project_id, 'members');
-  }
+  await deleteAccount(user.id);
   await destroySession(req, res);
   res.json({ ok: true });
 });

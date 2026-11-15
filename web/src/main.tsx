@@ -8,6 +8,7 @@ import { ForgotPasswordPage, ResetPasswordPage } from './pages/PasswordPages.tsx
 import { PdfPage } from './pages/PdfPage.tsx';
 import { ProjectPage } from './pages/ProjectPage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
+import { AdminPage } from './pages/AdminPage.tsx';
 import { RequireAuth, SessionProvider } from './session.tsx';
 import { ToastProvider } from './toasts.tsx';
 import './styles.css';
@@ -27,6 +28,7 @@ createRoot(document.getElementById('root')!).render(
             <Route path="/project/:projectId" element={<RequireAuth><ProjectPage /></RequireAuth>} />
             <Route path="/project/:projectId/pdf" element={<RequireAuth><PdfPage /></RequireAuth>} />
             <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
+            <Route path="/admin" element={<RequireAuth><AdminPage /></RequireAuth>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </ToastProvider>

@@ -7,6 +7,8 @@ export interface User {
   name: string;
   /** Version of the profile photo; null without one. */
   photo?: string | null;
+  /** Listed in ADMIN_EMAILS on the server, so /admin is open to them. */
+  admin?: boolean;
 }
 
 export interface Project {

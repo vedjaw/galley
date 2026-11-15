@@ -32,6 +32,11 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL || null,
   /** 'open': anyone can sign up. 'invite': only the first user and people holding an invite link. */
   registration: process.env.REGISTRATION === 'invite' ? 'invite' : 'open',
+  /** Accounts that may open /admin, by email (comma-separated in ADMIN_EMAILS). */
+  adminEmails: (process.env.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
   sessionDays: int('SESSION_DAYS', 30),
   trustProxy: process.env.TRUST_PROXY ?? (isProduction ? '1' : 'loopback'),
   maxUploadBytes: int('MAX_UPLOAD_MB', 25) * 1024 * 1024,

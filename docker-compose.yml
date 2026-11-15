@@ -18,6 +18,7 @@ services:
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # Leave unset to use the embedded database stored in the galley-data volume.
       # DATABASE_URL: postgres://user:password@host:5432/galley
     volumes:

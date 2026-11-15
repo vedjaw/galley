@@ -1759,3 +1759,48 @@ img.avatar {
   opacity: 0.6;
   cursor: default;
 }
+
+/* ---------- Admin ---------- */
+
+.admin-section {
+  margin-bottom: 20px;
+}
+
+.admin-section h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+
+.admin-scroll {
+  overflow-x: auto;
+}
+
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.admin-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.admin-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.admin-table td.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.admin-table td.actions .icon-btn {
+  display: inline-flex;
+}
