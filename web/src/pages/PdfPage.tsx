@@ -4,6 +4,7 @@ import { api, ApiError, errorMessage } from '../api.ts';
 import type { Build, Project } from '../api.ts';
 import { PdfViewer } from '../editor/PdfViewer.tsx';
 import type { PdfHighlight } from '../editor/PdfViewer.tsx';
+import type { PdfSelection } from '../editor/pdfSelection.ts';
 import type { ClickedText } from '../editor/synctex.ts';
 
 /** The channel a project's editor tabs and PDF tabs talk over. */
@@ -12,6 +13,7 @@ export const pdfChannelName = (projectId: string) => `galley:pdf:${projectId}`;
 /** What a PDF tab and an editor tab of the same project send each other. */
 export type PdfMessage =
   | { type: 'source'; page: number; x: number; y: number; clicked: ClickedText | null }
+  | { type: 'comment'; selection: PdfSelection }
   | { type: 'source-shown' }
   | { type: 'highlight'; highlight: PdfHighlight };
 
@@ -65,8 +67,13 @@ export function PdfPage() {
   }, [projectId]);
 
   function showInSource(page: number, x: number, y: number, clicked: ClickedText | null) {
+    send({ type: 'source', page, x, y, clicked });
+  }
+
+  /** Sends a click or a selection to comment on to the editor tab, which does the rest and answers. */
+  function send(message: PdfMessage) {
     answered.current = false;
-    channel.current?.postMessage({ type: 'source', page, x, y, clicked } satisfies PdfMessage);
+    channel.current?.postMessage(message);
     // Brings the editor tab forward when it opened this one; some browsers do not allow it.
     window.opener?.focus();
     setTimeout(() => setNoEditor(!answered.current), 1000);
@@ -96,7 +103,7 @@ export function PdfPage() {
     <div className="pdf-standalone">
       {noEditor && (
         <div className="notice small">
-          <span className="spacer">Clicks here show the source in this project’s editor, but it isn’t open.</span>
+          <span className="spacer">Clicks and comments here go to this project’s editor, but it isn’t open.</span>
           <Link to={`/project/${projectId}`} target={`galley-editor-${projectId}`} className="btn btn-small">
             Open the editor
           </Link>
@@ -110,6 +117,7 @@ export function PdfPage() {
         emptyMessage={project ? 'No PDF yet. Compile the project in the editor, and it appears here.' : 'Loading…'}
         highlight={highlight}
         onSyncClick={showInSource}
+        onComment={(selection) => send({ type: 'comment', selection })}
       />
     </div>
   );

@@ -1,9 +1,10 @@
-import { Download, ExternalLink, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, ExternalLink, Maximize2, MessageSquarePlus, ZoomIn, ZoomOut } from 'lucide-react';
 import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { PdfSelection } from './pdfSelection.ts';
 import type { ClickedText, Rect } from './synctex.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -21,6 +22,8 @@ interface Props {
   onSyncClick: (page: number, x: number, y: number, clicked: ClickedText | null) => void;
   /** Opens the PDF in a tab of its own. Without it (in that tab) the button is hidden. */
   onPopOut?: () => void;
+  /** Starts a comment on text selected in the PDF; without it, selections only copy. */
+  onComment?: (selection: PdfSelection) => void;
 }
 
 export interface PdfHighlight {
@@ -68,8 +71,10 @@ function clickedText(event: ReactMouseEvent): ClickedText | null {
   };
 }
 
-export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight, onSyncClick, onPopOut }: Props) {
+export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight, onSyncClick, onPopOut, onComment }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** Where the Comment button for the current text selection sits, in the scroll area; null without a selection. */
+  const [commentButton, setCommentButton] = useState<{ top: number; left: number } | null>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
   const slotsRef = useRef<Slot[]>([]);
   const scaleRef = useRef(1);
@@ -224,6 +229,44 @@ export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight,
     };
   }, [highlight]);
 
+  // Selecting text on the pages offers a Comment button just below the end of the selection.
+  useEffect(() => {
+    if (!onComment) return;
+    const place = () => {
+      const selection = window.getSelection();
+      const pages = pagesRef.current;
+      const scroller = scrollRef.current;
+      const inPages = selection && !selection.isCollapsed && selection.rangeCount > 0 && pages?.contains(selection.anchorNode);
+      const rects = inPages ? selection.getRangeAt(0).getClientRects() : null;
+      const end = rects?.[rects.length - 1];
+      if (!end || !scroller) return setCommentButton(null);
+      const box = scroller.getBoundingClientRect();
+      setCommentButton({ top: end.bottom - box.top + scroller.scrollTop + 6, left: Math.max(4, end.right - box.left + scroller.scrollLeft - 60) });
+    };
+    document.addEventListener('selectionchange', place);
+    return () => document.removeEventListener('selectionchange', place);
+  }, [onComment]);
+
+  function commentOnSelection() {
+    const selection = window.getSelection();
+    if (!onComment || !selection || selection.isCollapsed || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const first = range.getClientRects()[0];
+    const container = range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement;
+    const page = container?.closest<HTMLElement>('.pdf-page');
+    if (!first || !page) return;
+    const bounds = page.getBoundingClientRect();
+    const scale = scaleRef.current;
+    onComment({
+      page: Number(page.dataset.index) + 1,
+      x: (first.left + 1 - bounds.left) / scale,
+      y: (first.top + first.height / 2 - bounds.top) / scale,
+      text: selection.toString(),
+    });
+    selection.removeAllRanges();
+    setCommentButton(null);
+  }
+
   const syncClick = (event: ReactMouseEvent) => {
     // Selecting text (a drag or a double-click) is not a request to jump to the source.
     if (event.detail > 1 || !(window.getSelection()?.isCollapsed ?? true)) return;
@@ -269,7 +312,24 @@ export function PdfViewer({ url, version, hasPdf, busy, emptyMessage, highlight,
       <div className="pdf-scroll" ref={scrollRef}>
         {busy && <span className="pdf-busy badge badge-accent">Compiling…</span>}
         {(!hasPdf || error) && <div className="pdf-empty">{error || emptyMessage}</div>}
-        <div className="pdf-pages" ref={pagesRef} hidden={!hasPdf || Boolean(error)} onClick={syncClick} title="Click to show this spot in the source" />
+        <div
+          className="pdf-pages"
+          ref={pagesRef}
+          hidden={!hasPdf || Boolean(error)}
+          onClick={syncClick}
+          title={onComment ? 'Click to show this spot in the source, or select text to comment on it' : 'Click to show this spot in the source'}
+        />
+        {commentButton && (
+          <button
+            className="btn btn-small btn-primary pdf-comment-button"
+            style={commentButton}
+            // Keeps the selection, which a click would otherwise clear before this runs.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={commentOnSelection}
+          >
+            <MessageSquarePlus size={14} /> Comment
+          </button>
+        )}
       </div>
     </section>
   );

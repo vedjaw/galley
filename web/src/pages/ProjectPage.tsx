@@ -14,6 +14,8 @@ import { FileTree } from '../editor/FileTree.tsx';
 import { citationKeys } from '../editor/latex.ts';
 import { PdfViewer } from '../editor/PdfViewer.tsx';
 import type { PdfHighlight } from '../editor/PdfViewer.tsx';
+import { findSelectionInSource } from '../editor/pdfSelection.ts';
+import type { PdfSelection } from '../editor/pdfSelection.ts';
 import { findClickedText, parseSynctex, pdfToSource, refineLine, sourceToPdf } from '../editor/synctex.ts';
 import type { ClickedText, Synctex } from '../editor/synctex.ts';
 import { ProjectSettingsDialog } from '../editor/ProjectSettingsDialog.tsx';
@@ -173,9 +175,10 @@ export function ProjectPage() {
     const channel = new BroadcastChannel(pdfChannelName(projectId));
     pdfChannel.current = channel;
     channel.onmessage = (event: MessageEvent<PdfMessage>) => {
-      if (event.data.type !== 'source') return;
-      const { page, x, y, clicked } = event.data;
-      void showInSourceRef.current(page, x, y, clicked);
+      const message = event.data;
+      if (message.type === 'source') void showInSourceRef.current(message.page, message.x, message.y, message.clicked);
+      else if (message.type === 'comment') void commentOnPdfRef.current(message.selection);
+      else return;
       channel.postMessage({ type: 'source-shown' } satisfies PdfMessage);
     };
     return () => {
@@ -324,6 +327,24 @@ export function ProjectPage() {
     jumpTo(location.file, source && clicked ? refineLine(source, location.line, clicked) : location.line);
   }
 
+  /** Starts a comment on the source passage that text selected in the PDF was typeset from. */
+  async function commentOnPdf({ page, x, y, text }: PdfSelection) {
+    const sync = await loadSynctex();
+    const byPath = new Map(files.filter((file) => file.kind === 'text').map((file) => [file.path, file]));
+    const location = sync && pdfToSource(sync, page, x, y, (path) => byPath.has(path));
+    const file = location ? byPath.get(location.file) : undefined;
+    const source = file ? await readText(file) : null;
+    const span = location && source !== null ? findSelectionInSource(source, text, location.line) : null;
+    if (!file || source === null || !span) {
+      notify('That text couldn’t be found in the source, so select it in the editor to comment on it.', { tone: 'error' });
+      return;
+    }
+    jumpTo(file.path, source.slice(0, span.from).split('\n').length);
+    setCommentDraft({ fileId: file.id, path: file.path, from: span.from, quote: source.slice(span.from, span.to) });
+    setActiveThreadId(null);
+    setDrawer('comments');
+  }
+
   async function uploadFiles(list: File[], folder: string) {
     for (const file of list) {
       const path = folder ? `${folder}/${file.name}` : file.name;
@@ -421,6 +442,8 @@ export function ProjectPage() {
   showThreadRef.current = showThread;
   const showInSourceRef = useRef(showInSource);
   showInSourceRef.current = showInSource;
+  const commentOnPdfRef = useRef(commentOnPdf);
+  commentOnPdfRef.current = commentOnPdf;
 
   async function submitComment(body: string) {
     if (!commentDraft) return;
@@ -715,6 +738,7 @@ export function ProjectPage() {
             highlight={pdfMark}
             onSyncClick={(page, x, y, clicked) => void showInSource(page, x, y, clicked)}
             onPopOut={popOutPdf}
+            onComment={(selection) => void commentOnPdf(selection)}
           />
         </div>
         {drawer === 'suggestions' && (

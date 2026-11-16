@@ -1058,6 +1058,12 @@ h3 {
   top: 0;
 }
 
+.pdf-comment-button {
+  position: absolute;
+  z-index: 3;
+  box-shadow: var(--shadow-md);
+}
+
 .pdf-sync-mark {
   position: absolute;
   border-radius: 2px;
