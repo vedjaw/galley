@@ -47,8 +47,8 @@ export interface ProposalSummary {
   status: ProposalStatus;
   summary: string;
   author_id: string;
+  /** Who suggested it. People see the person, never the assistant or token they used. */
   author_name: string;
-  client_label: string | null;
   reviewer_name: string | null;
   review_note: string | null;
   modified: boolean;
@@ -169,7 +169,7 @@ async function recordProposal(project: Project, actor: Actor, path: string, tran
   const after = transform(before);
   if (after === before) throw new HttpError(400, 'That change does not alter the file');
   const diff = unifiedDiff(path, before, after);
-  const label = actor.clientLabel ?? actor.user.name;
+  const label = actor.user.name;
   const pending = view.pending;
 
   if (pending) {
@@ -183,7 +183,7 @@ async function recordProposal(project: Project, actor: Actor, path: string, tran
        WHERE id = $1 RETURNING *`,
       [pending.id, kind, after, appendSummary(pending.summary, summary), actor.clientLabel],
     );
-    publish(project.id, 'proposals', { message: `${label} updated ${actor.clientLabel ? 'its' : 'their'} suggested change to ${path}`, proposalId: pending.id, ...by });
+    publish(project.id, 'proposals', { message: `${label} updated their suggested change to ${path}`, proposalId: pending.id, ...by });
     return { mode: 'review', proposal: updated, path, diff };
   }
 
@@ -231,7 +231,7 @@ async function applyDirectly(project: Project, actor: Actor, path: string, trans
     [newId(), project.id, file?.id ?? null, path, kind, before, after, summary?.trim() ?? '', actor.user.id, actor.clientLabel],
   );
   const verb = kind === 'delete' ? 'deleted' : kind === 'create' ? 'created' : 'edited';
-  publish(project.id, 'activity', { message: `${actor.clientLabel ?? actor.user.name} ${verb} ${path}` });
+  publish(project.id, 'activity', { message: `${actor.user.name} ${verb} ${path}` });
   publish(project.id, 'proposals');
   return { mode: 'direct', proposal: record, path, diff: unifiedDiff(path, before, after) };
 }
@@ -420,9 +420,13 @@ export async function reviewData(project: Project, proposalId: string) {
   return { proposal: summary, current, proposed, conflict };
 }
 
-export async function listProposals(projectId: string, options: { status?: ProposalStatus; authorId?: string; limit?: number } = {}): Promise<ProposalSummary[]> {
+export async function listProposals(
+  projectId: string,
+  options: { status?: ProposalStatus; authorId?: string; viaMcp?: boolean; limit?: number } = {},
+): Promise<ProposalSummary[]> {
   const params: unknown[] = [projectId];
   let where = 'project_id = $1';
+  if (options.viaMcp !== undefined) where += options.viaMcp ? ' AND client_label IS NOT NULL' : ' AND client_label IS NULL';
   if (options.status) {
     params.push(options.status);
     where += ` AND status = $${params.length}`;
@@ -452,7 +456,6 @@ async function summarize(rows: Proposal[]): Promise<ProposalSummary[]> {
     summary: row.summary,
     author_id: row.author_id,
     author_name: names.get(row.author_id) ?? 'Unknown',
-    client_label: row.client_label,
     reviewer_name: row.reviewer_id ? (names.get(row.reviewer_id) ?? null) : null,
     review_note: row.review_note,
     modified: row.modified,

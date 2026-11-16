@@ -50,7 +50,7 @@ describe('comments', () => {
     expect(created.status).toBe(201);
     const text = await mainText();
     expect(created.data.thread).toMatchObject({ path: 'main.tex', quote, line: lineOf(text, text.indexOf(quote)), detached: false, resolved: false });
-    expect(created.data.thread.comments).toMatchObject([{ body: 'Too vague', author_name: 'Olivia', client_label: null }]);
+    expect(created.data.thread.comments).toMatchObject([{ body: 'Too vague', author_name: 'Olivia' }]);
 
     // Someone adds lines above and edits the text right before and after the passage.
     await upload(`% one\n% two\n% three\n${text.replace(quote, `Lead-in. ${quote} Follow-up.`)}`);
@@ -122,13 +122,16 @@ describe('comments', () => {
     const added = await mcp.call('add_comment', { project: projectId, path: 'main.tex', quote: '\\section{Conclusion}', body: 'Report the variance too.' });
     expect(added.isError).toBe(false);
     const id = added.text.match(/thread (\S+)\)/)![1];
-    expect((await thread(id)).comments[0]).toMatchObject({ body: 'Report the variance too.', client_label: 'Claude Code' });
+    // People see who wrote it; only MCP output names the assistant, so it can recognise its own comments.
+    expect((await thread(id)).comments[0]).toEqual(expect.objectContaining({ body: 'Report the variance too.', author_name: 'Olivia' }));
+    expect((await thread(id)).comments[0]).not.toHaveProperty('client_label');
     const second = await mcp.call('add_comment', { project: projectId, path: 'main.tex', quote: '\\section', occurrence: 2, body: 'Second section' });
     expect(second.isError).toBe(false);
 
     const listed = await mcp.call('list_comments', { project: projectId, path: 'main.tex' });
     expect(listed.text).toContain(`[thread ${id}] main.tex:`);
     expect(listed.text).toContain('Report the variance too.');
+    expect(listed.text).toContain('Claude Code (Olivia)');
     expect(listed.text).toContain('Which figure?');
 
     expect((await mcp.call('reply_to_comment', { project: projectId, thread_id: id, body: 'Done: added a table.' })).isError).toBe(false);

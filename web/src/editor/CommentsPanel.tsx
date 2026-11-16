@@ -34,8 +34,6 @@ interface Props {
   onClose: () => void;
 }
 
-const authorOf = (comment: ThreadComment) => (comment.client_label ? `${comment.client_label} (${comment.author_name})` : comment.author_name);
-
 /** Posts on ⌘/Ctrl+Enter. */
 const submitOnModEnter = (submit: () => void) => (event: KeyboardEvent) => {
   if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -210,7 +208,7 @@ function ThreadCard(
         <div className="comment" key={comment.id}>
           <Avatar id={comment.author_id} name={comment.author_name} photo={comment.author_photo} size={22} />
           <div className="comment-meta">
-            <strong>{authorOf(comment)}</strong> <span className="faint">{timeAgo(comment.created_at)}</span>
+            <strong>{comment.author_name}</strong> <span className="faint">{timeAgo(comment.created_at)}</span>
           </div>
           {canDelete(comment) ? (
             <button

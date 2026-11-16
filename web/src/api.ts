@@ -70,7 +70,6 @@ export interface Proposal {
   summary: string;
   author_id: string;
   author_name: string;
-  client_label: string | null;
   /** Who made the latest decision: accepted, rejected or revoked it. */
   reviewer_name: string | null;
   review_note: string | null;
@@ -89,7 +88,6 @@ export interface ThreadComment {
   author_id: string;
   author_name: string;
   author_photo?: string | null;
-  client_label: string | null;
   body: string;
   created_at: string;
 }

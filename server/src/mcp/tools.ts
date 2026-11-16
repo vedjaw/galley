@@ -170,7 +170,7 @@ export function createMcpServer({ auth, baseUrl }: McpContext): McpServer {
       run(async () => {
         const { project, role } = await resolveProject(ref);
         const files = await listFiles(project.id);
-        const pending = new Map((await listProposals(project.id, { status: 'pending', authorId: user.id })).map((p) => [p.path, p]));
+        const pending = new Map((await listProposals(project.id, { status: 'pending', authorId: user.id, viaMcp: true })).map((p) => [p.path, p]));
         const lines = files.map((file) => {
           const mine = pending.get(file.path);
           const mark = mine ? (mine.kind === 'delete' ? '  [you proposed deleting it]' : '  [has your pending change]') : '';

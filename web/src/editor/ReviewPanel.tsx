@@ -20,8 +20,8 @@ interface Props {
 const KIND_ICON = { edit: FilePen, create: FilePlus, delete: FileMinus };
 const KIND_LABEL = { edit: 'Edit', create: 'New file', delete: 'Delete file' };
 
-export const authorLabel = (proposal: Proposal) =>
-  proposal.client_label ? `${proposal.client_label} (${proposal.author_name})` : proposal.author_name;
+/** Who a suggestion came from: the person, never the assistant they used. */
+export const authorLabel = (proposal: Proposal) => proposal.author_name;
 
 const STATUS_BADGE: Record<Proposal['status'], string> = {
   pending: 'badge badge-ai',

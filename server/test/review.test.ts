@@ -50,7 +50,7 @@ describe('suggesting from the browser', () => {
     await upload('notes.tex', 'one\ntwo\nthree\nfour\n');
     const sent = await owner.post(url, { base, content: 'ONE\ntwo\nthree\n' });
     expect(sent.status).toBe(201);
-    expect(sent.data.proposal).toMatchObject({ path: 'notes.tex', status: 'pending', client_label: null, author_name: 'Olivia' });
+    expect(sent.data.proposal).toMatchObject({ path: 'notes.tex', status: 'pending', author_name: 'Olivia' });
     expect(await liveText('notes.tex')).toBe('one\ntwo\nthree\nfour\n');
     // Suggesting again starts from the pending suggestion, and further edits join it.
     expect((await owner.get(url)).data).toEqual({ text: 'ONE\ntwo\nthree\nfour\n', proposalId: sent.data.proposal.id });

@@ -143,10 +143,13 @@ function lineAt(text: string, offset: number): number {
   return line;
 }
 
-/** Tells open editors to refetch comments. The message is shown to everyone except someone who wrote it in the browser. */
+/**
+ * Tells open editors to refetch comments. The message is shown to everyone except someone who wrote it in the browser,
+ * and names the person, never the assistant or token they used.
+ */
 function announce(projectId: string, actor: Actor, action: string, threadId: string): void {
   publish(projectId, 'comments', {
-    message: `${actor.clientLabel ?? actor.user.name} ${action}`,
+    message: `${actor.user.name} ${action}`,
     threadId,
     by: actor.user.id,
     viaMcp: actor.clientLabel !== null,
